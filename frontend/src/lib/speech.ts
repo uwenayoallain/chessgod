@@ -21,6 +21,10 @@ import { useAppStore, type BoardHighlight } from '@/store/app-store'
  * browser's own speech synthesis reads it instead, in the best English female
  * voice it has, and any square named at the current word is lit.
  * Starting a clip always stops the one before it.
+ *
+ * A clip that plays to its last word leaves its id in `lastCompletedId`, so a
+ * lesson can tell "she finished" from "she was stopped" and hold what it shows
+ * afterwards until then.
  */
 
 export type SpeechStatus = 'idle' | 'loading' | 'playing' | 'paused'
@@ -50,6 +54,13 @@ export type SpeechState = {
   status: SpeechStatus
   /** The cues lit on the board right now. */
   activeCues: SpeechCue[]
+  /**
+   * The clip that last played to its end. Cleared the moment another clip
+   * starts or the voice is stopped, so it never names a clip cut short.
+   */
+  lastCompletedId: string | null
+  /** How many clips have played to their end. It only grows. */
+  completedCount: number
 }
 
 /** What `POST /api/study/tts/narrate` accepts. */
@@ -71,7 +82,13 @@ const SPEECH_COLORS: Record<SpeechCueColor, { live: string; paused: string }> = 
 }
 
 const NO_CUES: SpeechCue[] = []
-const IDLE: SpeechState = { activeId: null, status: 'idle', activeCues: NO_CUES }
+const IDLE: SpeechState = {
+  activeId: null,
+  status: 'idle',
+  activeCues: NO_CUES,
+  lastCompletedId: null,
+  completedCount: 0,
+}
 
 type Clip = { url: string; cues: SpeechCue[] }
 
@@ -96,12 +113,29 @@ function setState(next: SpeechState) {
   if (
     next.activeId === state.activeId &&
     next.status === state.status &&
-    next.activeCues === state.activeCues
+    next.activeCues === state.activeCues &&
+    next.lastCompletedId === state.lastCompletedId &&
+    next.completedCount === state.completedCount
   ) {
     return
   }
   state = next
   for (const listener of listeners) listener()
+}
+
+/** Nothing is being read, and nothing has just been read to its end. */
+function idle(): SpeechState {
+  return { ...IDLE, completedCount: state.completedCount }
+}
+
+/** `id` is loading, playing or paused. A clip under way is not a finished one. */
+function reading(id: string, status: SpeechStatus, activeCues: SpeechCue[]): SpeechState {
+  return { ...idle(), activeId: id, status, activeCues }
+}
+
+/** `id` was read to its last word. */
+function completed(id: string): SpeechState {
+  return { ...idle(), lastCompletedId: id, completedCount: state.completedCount + 1 }
 }
 
 function subscribe(listener: () => void) {
@@ -328,7 +362,7 @@ export function squaresAtWord(text: string, index: number): string[] {
 function speakInBrowser(id: string, text: string, token: number) {
   const engine = synth()
   if (!engine || typeof SpeechSynthesisUtterance === 'undefined') {
-    setState(IDLE)
+    setState(idle())
     return
   }
   const spoken = chessNotationForFallback(text)
@@ -365,18 +399,18 @@ function speakInBrowser(id: string, text: string, token: number) {
     }
     sentenceOver = /[.!?]["')]*$/.test(word)
   }
-  const finish = () => {
+  const finish = (heard: boolean) => {
     if (token !== generation) return
     mode = null
     clearOverlay()
-    setState(IDLE)
+    setState(heard ? completed(id) : idle())
   }
-  utterance.onend = finish
-  utterance.onerror = finish
+  utterance.onend = () => finish(true)
+  utterance.onerror = () => finish(false)
   engine.cancel()
   mode = 'browser'
   engine.speak(utterance)
-  setState({ activeId: id, status: 'playing', activeCues: NO_CUES })
+  setState(reading(id, 'playing', NO_CUES))
 }
 
 function decodeClip(data: NarrateResponse): Clip {
@@ -486,7 +520,7 @@ export function stopSpeech() {
   }
   mode = null
   clearOverlay()
-  setState(IDLE)
+  setState(idle())
 }
 
 /** Play the clip on the board from where it stands now, lighting cues as they come. */
@@ -494,7 +528,7 @@ async function playClip(id: string, clip: HTMLAudioElement, token: number) {
   await clip.play()
   if (token !== generation) return
   cueKey = ''
-  setState({ activeId: id, status: 'playing', activeCues: state.activeCues })
+  setState(reading(id, 'playing', state.activeCues))
   startLoop(token)
 }
 
@@ -506,7 +540,7 @@ export async function speak(id: string, text: string, options?: SpeechOptions): 
   const token = generation
   const abort = new AbortController()
   controller = abort
-  setState({ activeId: id, status: 'loading', activeCues: NO_CUES })
+  setState(reading(id, 'loading', NO_CUES))
   try {
     const fetched = await fetchClip(cacheKey(spoken, options), spoken, options, abort.signal)
     if (token !== generation) return
@@ -515,17 +549,18 @@ export async function speak(id: string, text: string, options?: SpeechOptions): 
     audio = clip
     audioCues = fetched.cues
     mode = 'audio'
-    const end = () => {
+    // Only a clip heard to its end counts as finished; one that broke does not.
+    const end = (heard: boolean) => {
       if (token !== generation) return
       stopLoop()
       audio = null
       audioCues = NO_CUES
       mode = null
       clearOverlay()
-      setState(IDLE)
+      setState(heard ? completed(id) : idle())
     }
-    clip.onended = end
-    clip.onerror = end
+    clip.onended = () => end(true)
+    clip.onerror = () => end(false)
     // Backs up the frame loop, which a hidden tab stops running.
     clip.ontimeupdate = () => {
       if (token === generation && !clip.paused) syncCues(clip.currentTime * 1000)

@@ -61,6 +61,9 @@ class MasterPlaybook:
     books: tuple[BookReference, ...] = field(default_factory=tuple)
     courses: tuple[CourseResource, ...] = field(default_factory=tuple)
     course_preset_id: str | None = None
+    # 1-based positions of the linked course's chapters that teach this
+    # playbook; empty means every chapter of the course belongs to it.
+    course_chapters: tuple[int, ...] = ()
 
 
 PLAYBOOKS: tuple[MasterPlaybook, ...] = (
@@ -70,6 +73,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="quiet_moves_planning",
         course_preset_id="middlegame_mastery_white",
+        course_chapters=(1, 2, 3),
         category="middlegame",
         title="Middlegame Plans, Pawn Structures & Prophylaxis",
         subtitle="Turn quiet moves from guesswork into purposeful positional pressure",
@@ -179,6 +183,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="blunder_prevention",
         course_preset_id="middlegame_mastery_white",
+        course_chapters=(4,),
         category="tactics",
         title="Blunder-Check & Loose-Piece Discipline",
         subtitle="Eliminate one-move oversights and undefended-piece drops",
@@ -248,6 +253,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="tactical_punishment",
         course_preset_id="middlegame_mastery_white",
+        course_chapters=(4,),
         category="tactics",
         title="Forcing-Move Calculation & Punishing Mistakes",
         subtitle="Stop handing back winning advantages when your opponent slips",
@@ -317,6 +323,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="defensive_resilience",
         course_preset_id="defense_endgame_mastery_white",
+        course_chapters=(1,),
         category="defense",
         title="Active Defense & Breaking the Second-Mistake Spiral",
         subtitle="Stay composed under pressure and turn bad positions into saves",
@@ -387,6 +394,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="endgame_technique",
         course_preset_id="defense_endgame_mastery_white",
+        course_chapters=(2, 3),
         category="endgame",
         title="Practical 2000-Level Endgame Technique",
         subtitle="Convert small advantages and hold tough rook and minor-piece endings",
@@ -457,6 +465,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="session_discipline",
         course_preset_id=None,
+        course_chapters=(),
         category="habits",
         title="Peak-Form Session Discipline",
         subtitle="Protect your rating from late-session fatigue",
@@ -510,6 +519,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="italian_white",
         course_preset_id="italian_giuoco_white",
+        course_chapters=(),
         category="opening",
         title="Italian Game & Giuoco Pianissimo (White)",
         subtitle="Complete 1800-2000 plans: slow squeeze, knight tour, and timed central breaks",
@@ -606,6 +616,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="italian_black",
         course_preset_id="scotch_kings_gambit_black",
+        course_chapters=(3,),
         category="opening",
         title="Defending the Italian & Two Knights (Black)",
         subtitle="Stay active against Giuoco Piano, Albin/Greco lines, and the Knight Attack",
@@ -634,7 +645,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
             "Preserve the dark-squared bishop on a7/b6, complete development (...O-O, ...Re8, ...h6), and challenge the center with ...d5 or ...Be6.",
             "In the Polerio (4.Ng5 d5 5.exd5 Na5), drive White's pieces back with ...c6, ...h6, and ...e4, seizing the initiative.",
         ),
-        key_breaks=("Black: ...d6-d5 (classical central break), ...c7-c6 and ...e5-e4 (Polerio counterattack)."),
+        key_breaks=("Black: ...d6-d5 (classical central break), ...c7-c6 and ...e5-e4 (Polerio counterattack).",),
         piece_guide=(
             "Dark-squared bishop (c5 -> b6/a7): keep it alive on the a7-g1 diagonal; avoid hanging it on b4.",
             "Queen's knight: in quiet lines ...Ne7-g6 targets f4; in Polerio ...Na5 kicks the bishop and re-enters via b7/d6 or c4.",
@@ -683,6 +694,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="scotch_black",
         course_preset_id="scotch_kings_gambit_black",
+        course_chapters=(1,),
         category="opening",
         title="Neutralizing the Scotch Game (Black)",
         subtitle="Fix the 5.Qxd4 trap and counterattack White's open center cleanly",
@@ -711,7 +723,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
             "Attack White's e4 pawn immediately (4...Nf6) or target d4/f2 (4...Bc5 + ...Qf6) before White can consolidate.",
             "Break with ...d5 as soon as development is complete to dissolve White's space edge.",
         ),
-        key_breaks=("Black: ...d7-d5 (primary central equalizer), ...f7-f6 (undermining White's e5 wedge in 4...Nf6 lines)."),
+        key_breaks=("Black: ...d7-d5 (primary central equalizer), ...f7-f6 (undermining White's e5 wedge in 4...Nf6 lines).",),
         piece_guide=(
             "Queen: Qf6 is uniquely strong in the Scotch because it challenges White's d4 queen/knight and stops e5.",
             "Dark-squared bishop: active on c5/b6 or fianchettoed on g7 in the 4...Nf6 line.",
@@ -760,6 +772,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="kings_gambit_black",
         course_preset_id="scotch_kings_gambit_black",
+        course_chapters=(2,),
         category="opening",
         title="Dismantling the King's Gambit (Black)",
         subtitle="Counter-strike the center with ...d5 instead of defending passively",
@@ -835,6 +848,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="qgd_vs_d4_black",
         course_preset_id="qgd_vs_d4_black",
+        course_chapters=(),
         category="opening",
         title="Classical Queen's Gambit Declined vs 1.d4 & London (Black)",
         subtitle="Replace shaky ...Nc6 setups with the Carlsbad & classical 1...d5 2...e6 backbone",
@@ -928,6 +942,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="london_white",
         course_preset_id="london_aggressive_white",
+        course_chapters=(),
         category="opening",
         title="Modern Aggressive London System (White)",
         subtitle="Move past autopilot setups into Ne5 outposts, e4 breaks, and kingside attacks",
@@ -1024,6 +1039,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="sicilian_white",
         course_preset_id="anti_sicilian_caro_white",
+        course_chapters=(1, 2),
         category="opening",
         title="Anti-Sicilian Structures: Rossolimo & Closed Sicilian (White)",
         subtitle="Control 1.e4 c5 with clear structural plans instead of getting out-tacticked",
@@ -1108,6 +1124,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="caro_kann_white",
         course_preset_id="anti_sicilian_caro_white",
+        course_chapters=(3,),
         category="opening",
         title="Playing Against the Caro-Kann (White)",
         subtitle="Master the Exchange Carlsbad minority attack and Advance space plans",
@@ -1185,7 +1202,8 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     ),
     MasterPlaybook(
         id="french_white",
-        course_preset_id="anti_sicilian_caro_white",
+        course_preset_id="french_pirc_white",
+        course_chapters=(1, 2),
         category="opening",
         title="French Defense Structures & Pawn Chains (White)",
         subtitle="Exploit space and Black's bad c8 bishop without overextending d4",
@@ -1263,6 +1281,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     MasterPlaybook(
         id="scandinavian_white",
         course_preset_id="anti_sicilian_caro_white",
+        course_chapters=(4,),
         category="opening",
         title="Punishing the Scandinavian Defense (White)",
         subtitle="Always take 2.exd5! and convert your free lead in development",
@@ -1290,7 +1309,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
         black_plans=(
             "Retreat the queen safely (...Qa5, ...Qd6, or ...Qd8), build a Caro-Kann-like ...c6+...e6 pawn fortress, and trade pieces.",
         ),
-        key_breaks=("White: d4-d5 (shattering Black's solid c6/e6 shell once developed), c2-c4 (against 2...Nf6)."),
+        key_breaks=("White: d4-d5 (shattering Black's solid c6/e6 shell once developed), c2-c4 (against 2...Nf6).",),
         piece_guide=(
             "Queen's knight (c3): jumps to d5 (hitting c7 and opening a discovered attack from Bd2 onto Black's a5 queen) or e4.",
             "Dark-squared bishop (d2): lines up tactically against ...Qa5.",
@@ -1328,7 +1347,8 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     ),
     MasterPlaybook(
         id="pirc_modern_white",
-        course_preset_id="anti_sicilian_caro_white",
+        course_preset_id="french_pirc_white",
+        course_chapters=(3,),
         category="opening",
         title="Crushing the Pirc & Modern Defense (White)",
         subtitle="Use the 150 Attack (Be3-Qd2-Bh6) to neutralize the g7 bishop and storm h4-h5",
@@ -1404,7 +1424,8 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
     ),
     MasterPlaybook(
         id="ruy_lopez_e4_e5",
-        course_preset_id="italian_giuoco_white",
+        course_preset_id="ruy_lopez_black",
+        course_chapters=(),
         category="opening",
         title="Ruy Lopez & Classical 1.e4 e5 Mastery",
         subtitle="Master slow tension, the d4 break, and flank maneuvering",
@@ -1423,8 +1444,8 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
             "Black counters on the queenside with ...a6, ...b5, ...Na5, and ...c5, fighting for the c-file and the d4 square.",
             "Never release the d4-e5 tension without a concrete gain; let the opponent commit first.",
         ),
-        white_plans=("c3, h3, d4, Nbd2-f1-g3, fighting for f5 and kingside initiative."),
-        black_plans=("...Na5, ...c5, ...Qc7, ...Nc6, pressuring d4 and playing on the queenside."),
+        white_plans=("c3, h3, d4, Nbd2-f1-g3, fighting for f5 and kingside initiative.",),
+        black_plans=("...Na5, ...c5, ...Qc7, ...Nc6, pressuring d4 and playing on the queenside.",),
         key_breaks=("White: d2-d4, a2-a4 (undermining b5).", "Black: ...c7-c5, ...d6-d5 (Marshall/Chigorin counterplay)."),
         piece_guide=(
             "Spanish bishop (b5 -> a4 -> b3 -> c2): never let Black trap it on b3 with ...Na5 without c3/Bc2 ready.",
@@ -1456,6 +1477,326 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
                 why="Structured overview of Ruy Lopez plans, traps, and main lines inside Chess.com Premium.",
                 url="https://www.chess.com/lessons",
                 level="1600-2100",
+            ),
+        ),
+    ),
+    MasterPlaybook(
+        id="philidor_and_e4_sidelines_white",
+        course_preset_id="philidor_petrov_white",
+        course_chapters=(1, 2),
+        category="opening",
+        title="Beating the Philidor, Petrov & 1.e4 e5 Sidelines (White)",
+        subtitle="Clamp the Philidor, play c4 against the Petrov, and punish the early ...f6, ...d5 and ...f5 gambits",
+        color="white",
+        structure_name="Hanham Philidor Clamp / Petrov Symmetry / Open Gambit Punishment",
+        level="1500-2100",
+        tabiya_fen="r1bq1rk1/pp1nbppp/2pp1n2/4p3/P1BPP3/2N2N2/1PP2PPP/R1BQ1RK1 w - -",
+        tabiya_label="Hanham Philidor after 7...O-O: Re1, h3 and Ba2, then d5 or dxe5 when it wins something",
+        summary=(
+            "After 1.e4 e5 2.Nf3, the Philidor, the Petrov and the odd gambits all hand White an "
+            "easy game if you know the plan. Against the Philidor, take the center with 3.d4, aim "
+            "the bishop at f7, stop ...b5 with a4 and squeeze with Re1, h3 and d5. Against the "
+            "Petrov, take on e5, retreat the knight to f3, and undermine Black's central knight "
+            "with d4, Bd3 and c4. Against 2...f6, 2...d5 and 2...f5, take the pawn and develop "
+            "with tempo: these openings weaken Black's king or give up the center for very little."
+        ),
+        core_ideas=(
+            "Philidor: 3.d4 gains space at no cost, because Black's d6 pawn blocks the f8 bishop. Black is cramped, so avoid early trades that free the position.",
+            "Philidor move-order trap: after 4.Nc3 Nbd7 5.Bc4, the natural 5...Be7? allows 6.dxe5 and Qh5, hitting f7 and e5 at once. Only ...c6 first gives the queen an exit.",
+            "Legal's mate: against 3.Bc4 Bg4 4.Nc3 g6?, Nxe5! offers the queen. If Black takes it, Bxf7+ and Nd5 is mate.",
+            "Petrov: after 3.Nxe5 d6 4.Nf3 Nxe4, play 5.d4 d5 6.Bd3 and castle, then c4 to undermine d5, the only pawn holding Black's knight on e4.",
+            "Petrov trap: 3...Nxe4? 4.Qe2! pins the knight. If 4...Nf6??, 5.Nc6+ is a discovered check that wins the queen.",
+            "Against 2...f6, 2...d5 and 2...f5: take the pawn, then use the weakened e8-h5 diagonal and the open center. Develop with tempo against the queen rather than grabbing more pawns.",
+        ),
+        white_plans=(
+            "Philidor clamp: d4, Nc3, Bc4, a4, O-O, Re1, h3 and Ba2, then d5 to gain space and Nd2-c4 to hit d6 and b6.",
+            "Philidor with ...exd4: recapture with the knight, castle, then f4 and Bf3 with an e4-e5 push in reserve. The d6 pawn is a permanent target.",
+            "Petrov main line: Bd3, O-O, c4, Nc3, a3 to kick a knight from b4, then Re1 and pressure on d5 after cxd5.",
+            "Petrov with 5.Nc3: trade knights, recapture dxc3, then Be3, Qd2 and O-O-O with an h4 and g4 storm.",
+        ),
+        black_plans=(
+            "Philidor: hold e5 with ...Nbd7, ...c6 and ...Re8, then break with ...b5 or ...d5 if White drifts.",
+            "Petrov: keep the knight on e4 supported by ...d5, develop ...Nc6, ...Be7 and ...Bf5 or ...Bg4, and trade into a symmetrical endgame.",
+            "Gambits: hope White grabs material slowly so the exposed king and queen get time to recover.",
+        ),
+        key_breaks=(
+            "White: d4-d5 (clamp the Philidor), dxe5 (when it wins a pawn on e5 or f7), c2-c4 (undermine d5 in the Petrov), f2-f4 (against ...exd4 Philidors).",
+            "Black: ...exd4 (releases the Philidor center), ...d5 (Philidor and Petrov), ...b5 or ...c5 (queenside space).",
+        ),
+        piece_guide=(
+            "Light-squared bishop (c4 -> a2): aims at f7 for the whole opening. Play a4 to keep it safe from ...b5, and retreat it to a2 before ...d5 or ...b5 arrives.",
+            "Knights: Nf3 and Nc3 hold e4. In the Philidor the f3 knight later goes to d2 and c4 to hit d6. In the Petrov, Nc3 challenges the e4 knight.",
+            "Rooks: Re1 protects e4 before anything else. In the Petrov, Re1 and Rb1 use the half-open e- and b-files.",
+        ),
+        checklist=(
+            "1. Against 2...d6, play 3.d4 and develop Nc3 and Bc4 before deciding on dxe5 or d5.",
+            "2. If Black plays an early ...Be7 with f7 unguarded, check dxe5 followed by Qh5 or Bxf7+.",
+            "3. Against the Petrov, never play 4.Nxf7. Retreat 4.Nf3 and build with d4, Bd3, O-O and c4.",
+            "4. Against 2...f6, 2...d5 or 2...f5, take the pawn, then count tempi against the black queen and king before grabbing more.",
+        ),
+        common_traps=(
+            "Petrov: 3...Nxe4? 4.Qe2 Nf6?? 5.Nc6+ wins the queen with a discovered check.",
+            "Legal's mate: 1.e4 e5 2.Nf3 d6 3.Bc4 Bg4 4.Nc3 g6? 5.Nxe5! Bxd1 6.Bxf7+ Ke7 7.Nd5#.",
+            "Damiano: 2...f6? 3.Nxe5! fxe5?? 4.Qh5+ and the black king is hunted across the board.",
+            "White's own mistake: 4.Nxf7?! in the Petrov, which gives Black a strong attack for the piece.",
+        ),
+        eco_prefixes=("C40", "C41", "C42", "C28"),
+        opening_keywords=("philidor", "petrov", "king's knight", "vienna", "damiano", "latvian", "elephant"),
+        books=(
+            BookReference(
+                title="Mastering the Chess Openings, Vol. 1",
+                author="IM John Watson",
+                focus="Why 1.e4 e5 sidelines fail, and the central and development principles that punish the Philidor and early gambits.",
+                level="1500-2100",
+            ),
+            BookReference(
+                title="Logical Chess: Move by Move",
+                author="Irving Chernev",
+                focus="Fully explained classical games where cramped ...d6 setups are clamped and broken open.",
+                level="1200-1800",
+            ),
+            BookReference(
+                title="Chess Structures: A Grandmaster Guide (Hanham and Open Center chapters)",
+                author="GM Mauricio Flores Rios",
+                focus="Space advantage, the d4-d5 clamp, and when to release central tension against a passive ...d6 setup.",
+                level="1600-2200",
+            ),
+        ),
+        courses=(
+            CourseResource(
+                title="Learn Every Chess Opening (Philidor, Petrov & 1.e4 e5 Gambits)",
+                author="Chess.com Lessons",
+                platform="Chess.com Premium",
+                source="chesscom_premium",
+                why="Covers the 3.d4 clamp against the Philidor, the Petrov main lines, and how to answer the Latvian and Elephant gambits.",
+                url="https://www.chess.com/lessons",
+                level="1500-2000",
+            ),
+            CourseResource(
+                title="Lichess Study: Beating the Philidor and Petrov for White",
+                author="Lichess Community",
+                platform="Lichess Study",
+                source="free_modern",
+                why="Free annotated chapters on the Hanham clamp, the Petrov c4 plan, and the Legal's mate pattern.",
+                url="https://lichess.org/study/search?q=philidor+petrov+white",
+                level="1500-2000",
+            ),
+            CourseResource(
+                title="Punishing Opening Mistakes in 1.e4 e5",
+                author="GM Daniel Naroditsky",
+                platform="YouTube",
+                source="free_modern",
+                why="Speedrun games where early ...f6, ...f5 and ...d6 setups are met with central play and fast development.",
+                url="https://www.youtube.com/results?search_query=Naroditsky+speedrun+Philidor+Petrov",
+                level="1400-2100",
+            ),
+        ),
+    ),
+    MasterPlaybook(
+        id="bishops_and_e5_sidelines_black",
+        course_preset_id="bishops_e5_sidelines_black",
+        course_chapters=(),
+        category="opening",
+        title="Meeting the Bishop's Opening, Center Game, Vienna & Bird (Black)",
+        subtitle="Answer quiet and flank first moves with ...Nf6 and ...d5, and gain tempi on early queens",
+        color="black",
+        structure_name="Open e5 Center / ...d5 Equalizer / Reversed Sidelines",
+        level="1500-2100",
+        tabiya_fen="rnbqkb1r/pppp1ppp/5n2/4p3/2B1P3/3P4/PPP2PPP/RNBQK1NR b KQkq -",
+        tabiya_label="Bishop's Opening after 3.d3: prepare ...d5 with ...c6, or develop ...Nc6 and hunt the bishop with ...Na5",
+        summary=(
+            "Against White's 1.e4 sidelines and odd first moves, Black's job is simple: hit e4 with "
+            "...Nf6, then take the center with ...d5. Against the Bishop's Opening, ...c6 and ...d5 "
+            "build a full center with gain of time on the c4 bishop. Against the Center Game and "
+            "early queen moves, develop with tempo on the queen, castle, and open the e-file. "
+            "Against the Vienna's f4, the Bird and 1.e3, the rule is the same: strike in the center "
+            "with ...d5 before White's flank play gets going."
+        ),
+        core_ideas=(
+            "Bishop's Opening: 2...Nf6 hits e4 at once. After 3.d3, ...c6 and ...d5 gain a tempo on the c4 bishop and give you the bigger center.",
+            "Fork trick: after 3.Nc3, 3...Nxe4! is safe, because 4.Nxe4 d5 forks bishop and knight and wins the piece back.",
+            "Center Game: after 2.d4 exd4 3.Qxd4, every developing move hits the queen. ...Nc6, ...Nf6, ...Bb4, ...O-O and ...Re8 line up on the e4 pawn.",
+            "Danish-style 3.c3: give the pawn back with 3...d5! instead of grabbing more pawns. The open center favors the side ahead in development.",
+            "Early queen (2.Qh5): defend e5 with ...Nc6, block with ...g6, then develop ...Nf6, ...Bg7 and ...Bg4 so the queen keeps moving.",
+            "Vienna 3.f4, Bird 1.f4, and 1.e3: answer flank play with ...d5. A strong knight on e4 or a pawn on d4 cramps White's whole position.",
+        ),
+        white_plans=(
+            "Bishop's Opening: d3, Nf3, O-O, c3 and Re1, keeping the c4 bishop on the a2-g8 diagonal and hoping for a slow Italian.",
+            "Center Game: Qe3, Nc3, Bd2 and O-O-O, then a kingside pawn storm.",
+            "Vienna and Bird: f4 to open the f-file, then a kingside attack with Qe1-h4 or Ng5.",
+        ),
+        black_plans=(
+            "Bishop's Opening: ...Nf6, ...c6, ...d5, ...Bd6 and ...O-O, then ...Kh8 and ...f5 to use the kingside majority.",
+            "Alternative: ...Nc6, ...Be7, ...O-O, ...d6, then ...Na5 to trade or chase the c4 bishop and ...b5, ...c5 for queenside space.",
+            "Center Game: ...Nc6, ...Nf6, ...Bb4, ...O-O, ...Re8, then ...Na5 and the ...d5 break against a king on c1.",
+            "Vienna, Bird and 1.e3: ...d5, ...Nf6, a fianchetto or ...Bd6, ...O-O, then ...c5 or ...d4 to cramp White's development.",
+        ),
+        key_breaks=(
+            "Black: ...d7-d5 (the central equalizer in every line), ...f7-f5 (after ...Kh8 in the Bishop's Opening), ...c7-c5 and ...d5-d4 (clamp against Bird setups).",
+            "White: f2-f4 (Vienna and Bird), d3-d4 (to recover space), c2-c3 with d4 (Bishop's Opening).",
+        ),
+        piece_guide=(
+            "Knights: f6 is your best square, hitting e4. In the Vienna, the e4 knight is the strongest piece on the board; support it with ...f5 or ...d5.",
+            "Light-squared bishop (c8): comes to g4 to pin the f3 knight or kick an early queen on f3.",
+            "Dark-squared bishop: d6 or c7 aims at h2 in the Bishop's Opening; b4 pins the c3 knight against the Center Game.",
+            "Rooks: e8 is the key file against the Center Game, where White's queen and e4 pawn stand.",
+        ),
+        checklist=(
+            "1. Against 2.Bc4, play 2...Nf6 and check whether 3...Nxe4 with ...d5 is available.",
+            "2. Against an early white queen, develop a piece with tempo before doing anything else.",
+            "3. In the Bishop's Opening, check the b3 bishop's diagonal before pushing ...f5: if the f7 pawn is pinned to your king, play ...Kh8 first.",
+            "4. Against 1.f4 or 1.e3, take the center with ...d5 and develop. Do not copy White's flank pawn moves.",
+        ),
+        common_traps=(
+            "Scholar's Mate ideas: 2.Qh5 and Bc4 against f7. ...Nc6 and ...g6 shut them down. Never play ...Nf6 while Qh5 and Bc4 already hit f7 unguarded.",
+            "Grabbing pawns in the Danish (3.c3 dxc3 4.Bc4 cxb2 5.Bxb2): White gets a huge development lead. 3...d5 avoids it.",
+            "Pushing ...f5 in the Bishop's Opening while the f7 pawn is still pinned by the b3 bishop; the move is illegal or drops material.",
+        ),
+        eco_prefixes=("C20", "C21", "C22", "C23", "C24", "C42", "A00", "A02"),
+        opening_keywords=("bishop's opening", "center game", "king's pawn", "leonardis", "van t kruijs", "bird", "petrov"),
+        books=(
+            BookReference(
+                title="Mastering the Chess Openings, Vol. 1",
+                author="IM John Watson",
+                focus="Classical answers to the Bishop's Opening, Center Game and Vienna, and why ...d5 equalizes against early flank play.",
+                level="1500-2100",
+            ),
+            BookReference(
+                title="Chess Openings for Black, Explained",
+                author="GM Lev Alburt, GM Roman Dzindzichashvili and Eugene Perelshteyn",
+                focus="Practical Black repertoire chapters for 1.e4 sidelines, with plans instead of memorized moves.",
+                level="1400-2000",
+            ),
+        ),
+        courses=(
+            CourseResource(
+                title="Learn Every Chess Opening (Bishop's Opening, Center Game, Vienna & Bird)",
+                author="Chess.com Lessons",
+                platform="Chess.com Premium",
+                source="chesscom_premium",
+                why="Covers the ...Nf6 and ...d5 answers to White's 1.e4 sidelines and the main ideas against 1.f4.",
+                url="https://www.chess.com/lessons",
+                level="1500-2000",
+            ),
+            CourseResource(
+                title="Lichess Study: Beating 1.e4 Sidelines with Black",
+                author="Lichess Community",
+                platform="Lichess Study",
+                source="free_modern",
+                why="Free chapters on the fork trick, the Center Game, early queen attacks and the Vienna Gambit.",
+                url="https://lichess.org/study/search?q=1.e4+e5+sidelines+black",
+                level="1500-2000",
+            ),
+            CourseResource(
+                title="How to Beat the Bird's Opening and 1.e3",
+                author="GM Daniel Naroditsky",
+                platform="YouTube",
+                source="free_modern",
+                why="Shows the ...d5 central setup and ...c5 or ...d4 plans against flank openings in real rapid games.",
+                url="https://www.youtube.com/results?search_query=how+to+beat+bird+opening+black",
+                level="1400-2100",
+            ),
+        ),
+    ),
+    MasterPlaybook(
+        id="reti_fianchetto_white",
+        course_preset_id="philidor_petrov_white",
+        course_chapters=(3,),
+        category="opening",
+        title="Reti & King's Indian Attack Plans (White)",
+        subtitle="Fianchetto, control d5 and e4, then strike with c4 or e4-e5 instead of drifting",
+        color="white",
+        structure_name="Reti / King's Indian Attack (Flores Rios: KIA family)",
+        level="1500-2100",
+        tabiya_fen="rnbq1rk1/pp2bppp/4pn2/2pp4/8/3P1NP1/PPPNPPBP/R1BQ1RK1 w - -",
+        tabiya_label="King's Indian Attack before 7.e4: push e4 and e5, then Re1, Nf1-h2-g4 and h4",
+        summary=(
+            "1.Nf3 with g3 and Bg2 is flexible, but flexible quickly turns into passive if you do "
+            "not choose a plan. Pick one of three: the King's Indian Attack (d3, Nbd2, e4 and e5, "
+            "then a kingside attack), the Reti c4 strike against ...d5 (cxd5 and pressure on b7 "
+            "and the c-file), or a classical center with 2.e4 when Black fianchettoes and leaves "
+            "the middle to you. The g2 bishop is your best piece in all three, so keep its "
+            "diagonal open."
+        ),
+        core_ideas=(
+            "Choose a plan by move 5: KIA (d3, Nbd2, e4), Reti (c4 against ...d5), or a full center (e4 and d4) against a black fianchetto.",
+            "KIA: e4 and then e5 gains kingside space. The f6 knight must retreat, then Re1, Nf1-h2-g4 and h4 bring pieces toward Black's king.",
+            "Reti: c4 hits d5 from the side while the g2 bishop presses down the long diagonal. After cxd5, Qb3 and a minority attack target b7.",
+            "Against 1...g6 or 1...b6, take the center with 2.e4 and d4. Black's fianchetto bishop then bites on solid pawns.",
+            "Avoid passive placement: a knight on a3 or a bishop on d2 that blocks your plan is worse than a direct central move.",
+        ),
+        white_plans=(
+            "KIA: g3, Bg2, O-O, d3, Nbd2, e4, Re1, e5, then Nf1-h2-g4, h4 and Bf4 for a kingside attack.",
+            "Reti: g3, Bg2, O-O, c4, cxd5, d3, Nc3 and Qb3, then a3, b4 and b5 against Black's queenside.",
+            "Center grab: e4, d4, Nc3, Be2 and O-O against ...g6 or ...b6, then h3, Re1 and an e4-e5 push.",
+        ),
+        black_plans=(
+            "Against the KIA: queenside space with ...c5, ...b5, ...a5 and ...b4, racing your kingside attack.",
+            "Against the Reti: hold d5 with ...c6 and ...e6, develop ...Bg4 or ...Bf5 outside the pawn chain, then ...Nbd7 and ...Be7.",
+        ),
+        key_breaks=(
+            "White: e3-e4 and e4-e5 (KIA), c2-c4 (Reti), b2-b4-b5 (minority attack after cxd5).",
+            "Black: ...c5-c4 and ...b5-b4 (queenside race), ...d5-d4 (gaining space against the KIA).",
+        ),
+        piece_guide=(
+            "g2 bishop: the soul of the setup. Keep its diagonal open toward d5 and b7, and do not trade it lightly.",
+            "Knights: Nf3 heads for g5 or h2-g4 in the KIA; Nbd2 supports e4 and later goes to f1, h2 or e3.",
+            "Queen: b3 against ...d5 and b7 in the Reti; e2 or e1 to support e4 and e5 in the KIA.",
+        ),
+        checklist=(
+            "1. By move 5, decide: KIA, Reti c4, or classical center. Do not leave all three open.",
+            "2. In the KIA, push e5 only when the e5 pawn can be supported by Re1, Bf4 or the f3 knight.",
+            "3. In the Reti, play c4 before Black finishes ...c6, ...e6 and ...Nbd7 comfortably.",
+            "4. If Black fianchettoes on move 1, take the center with e4 and d4 right away.",
+        ),
+        common_traps=(
+            "Drifting with moves like a3, b3 and Bb2 without a central break, letting Black take the center for free.",
+            "Pushing e5 in the KIA without support, so ...f6 or ...Qc7 wins the pawn.",
+            "Letting ...Bg4xf3 double your pawns in front of the king when Nbd2 could have recaptured.",
+        ),
+        eco_prefixes=("A04", "A05", "A06", "A07", "A08", "A09"),
+        opening_keywords=("reti", "fianchetto"),
+        books=(
+            BookReference(
+                title="Chess Structures: A Grandmaster Guide (King's Indian and Reti chapters)",
+                author="GM Mauricio Flores Rios",
+                focus="Plans for both sides in KIA and reversed King's Indian structures, including the e5 clamp and the queenside race.",
+                level="1600-2200",
+            ),
+            BookReference(
+                title="Mastering the Chess Openings, Vol. 4",
+                author="IM John Watson",
+                focus="The Reti, KIA and flank openings: how flexible setups turn into concrete plans.",
+                level="1700-2200",
+            ),
+        ),
+        courses=(
+            CourseResource(
+                title="Learn Every Chess Opening (Reti & King's Indian Attack)",
+                author="Chess.com Lessons",
+                platform="Chess.com Premium",
+                source="chesscom_premium",
+                why="Covers the KIA e4-e5 plan, the Reti c4 strike and when to transpose into a classical center.",
+                url="https://www.chess.com/lessons",
+                level="1500-2000",
+            ),
+            CourseResource(
+                title="Lichess Study: King's Indian Attack Plans",
+                author="Lichess Community",
+                platform="Lichess Study",
+                source="free_modern",
+                why="Free annotated games showing Nf1-h2-g4, h4 and the e5 clamp in the KIA.",
+                url="https://lichess.org/study/search?q=kings+indian+attack+plans",
+                level="1500-2000",
+            ),
+            CourseResource(
+                title="The Reti and KIA Explained",
+                author="GM Daniel Naroditsky",
+                platform="YouTube",
+                source="free_modern",
+                why="Speedrun games where 1.Nf3 setups are played with a clear plan rather than a waiting strategy.",
+                url="https://www.youtube.com/results?search_query=Naroditsky+speedrun+Reti+Kings+Indian+Attack",
+                level="1400-2100",
             ),
         ),
     ),

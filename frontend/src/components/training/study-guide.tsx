@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen,
   CheckCircle2,
@@ -18,8 +18,10 @@ import {
   Target,
 } from 'lucide-react'
 
+import { ResultBar } from '@/components/dashboard/result-bar'
 import { SpeakButton } from '@/components/training/speak-button'
 import { StudyCourseTrainer, type StudyNextStep } from '@/components/training/study-course-trainer'
+import { drillableFixes, StudyFixTrainer } from '@/components/training/study-fix-trainer'
 import { Button } from '@/components/ui/button'
 import { revealSection } from '@/components/ui/collapsible-section'
 import { PanelError } from '@/components/ui/panel-error'
@@ -39,6 +41,7 @@ import { capSpeechText, prefetchSpeech, stopSpeech } from '@/lib/speech'
 import type {
   ConcreteOpeningFix,
   MasterPlaybook,
+  StudyCourseChapter,
   StudyCourseColor,
   StudyCourseDetail,
   StudyCourseLine,
@@ -67,8 +70,11 @@ const STATUS_LABELS: Record<StudyLineStatus, string> = {
 
 type PlayOut = (position: { fen: string; lastUci: string | null; origin?: string }) => void
 
-/** What a lesson button asks for: the lines to play, in order, and how. */
-type LessonPick = (course: StudyCourseDetail) => { queue: StudyCourseLine[]; mode: StudyTrainMode }
+/**
+ * What a lesson button asks for, out of the lines its playbook trains: the
+ * ones to play, in order, and how.
+ */
+type LessonPick = (lines: StudyCourseLine[]) => { queue: StudyCourseLine[]; mode: StudyTrainMode }
 
 type Lesson = {
   courseId: number
@@ -78,6 +84,17 @@ type Lesson = {
   at: number
   mode: StudyTrainMode
   /** Bumped to replay the same line in the same mode. */
+  run: number
+  /** The playbook's own chapters of a shared course. "Next line" stays inside them. */
+  chapters?: number[]
+}
+
+/** A playbook's repeated mistakes, queued to be drilled on the board. */
+type FixDrill = {
+  title: string
+  color: MasterPlaybook['color']
+  fixes: ConcreteOpeningFix[]
+  /** Bumped to start a new drill, so the same queue opens fresh. */
   run: number
 }
 
@@ -92,6 +109,21 @@ type CourseLink = {
   onEnsure: () => void
 }
 
+/** One course as the server holds it for the player, cached under the key the hooks share. */
+function courseQueryOptions(username: string, courseId: number | null) {
+  return queryOptions({
+    queryKey: studyCourseQueryKey(username, courseId),
+    queryFn: async ({ signal }) => {
+      const { data } = await api.get<StudyCourseDetail>(`/api/study/courses/${courseId}`, {
+        params: { username },
+        signal,
+      })
+      return data
+    },
+    staleTime: 60 * 1000,
+  })
+}
+
 type BoardHandlers = {
   onLoadBoard: (fen: string, color: MasterPlaybook['color'], lastUci?: string | null) => void
   onPlayOut: (fen: string, title: string, lastUci?: string | null) => void
@@ -99,6 +131,8 @@ type BoardHandlers = {
   /** Which playbooks have their chapters open; kept here so a lesson can come back to them. */
   browsing: ReadonlySet<string>
   onBrowse: (playbookId: string, open: boolean) => void
+  /** Drills a playbook's repeated mistakes on the board, in the order given. */
+  onDrillFixes: (playbook: MasterPlaybook, fixes: ConcreteOpeningFix[]) => void
   username: string
 }
 
@@ -107,8 +141,51 @@ export function fullFen(fen: string) {
   return fen.trim().split(/\s+/).length >= 6 ? fen.trim() : `${fen.trim()} 0 1`
 }
 
-function courseLines(course: StudyCourseDetail): StudyCourseLine[] {
-  return course.chapters.flatMap((chapter) => chapter.lines)
+/**
+ * The chapters of a course one playbook trains. Several playbooks share a
+ * course (the Scotch and the Italian are chapters of one Black repertoire), and
+ * each names its own by position. No positions, or none that the course has,
+ * means the whole course: a playbook is never left with nothing to train.
+ */
+export function scopedChapters(
+  course: StudyCourseDetail,
+  chapters?: number[],
+): StudyCourseChapter[] {
+  if (!chapters || chapters.length === 0) return course.chapters
+  const wanted = new Set(chapters)
+  const found = course.chapters.filter((chapter) => wanted.has(chapter.position))
+  return found.length > 0 ? found : course.chapters
+}
+
+/** Every line of the chapters a playbook trains, in course order. */
+export function scopedLines(course: StudyCourseDetail, chapters?: number[]): StudyCourseLine[] {
+  return scopedChapters(course, chapters).flatMap((chapter) => chapter.lines)
+}
+
+/**
+ * A course's counts as one playbook should show them: its own chapters' lines,
+ * moves known and moves due once the course has been read, and the whole
+ * course's until then or when the playbook trains all of it.
+ */
+export function scopedSummary(
+  summary: StudyCourseSummary,
+  detail: StudyCourseDetail | undefined,
+  chapters?: number[],
+): StudyCourseSummary {
+  if (!detail || !chapters || chapters.length === 0) return summary
+  const own = scopedChapters(detail, chapters)
+  if (own.length === detail.chapters.length) return summary
+  const lines = own.flatMap((chapter) => chapter.lines)
+  const sum = (count: (line: StudyCourseLine) => number) =>
+    lines.reduce((total, line) => total + count(line), 0)
+  return {
+    ...summary,
+    chapter_count: own.length,
+    line_count: lines.length,
+    your_moves: sum((line) => line.your_moves),
+    known_moves: sum((line) => line.known_moves),
+    due_moves: sum((line) => line.due_moves),
+  }
 }
 
 /**
@@ -133,15 +210,12 @@ export function practiceQueue(lines: StudyCourseLine[]): StudyCourseLine[] {
   return lines.slice(0, 1)
 }
 
-const pickLearn: LessonPick = (course) => {
-  const first = firstLessonLine(courseLines(course))
+const pickLearn: LessonPick = (lines) => {
+  const first = firstLessonLine(lines)
   return { queue: first ? [first] : [], mode: 'learn' }
 }
 
-const pickPractice: LessonPick = (course) => ({
-  queue: practiceQueue(courseLines(course)),
-  mode: 'practice',
-})
+const pickPractice: LessonPick = (lines) => ({ queue: practiceQueue(lines), mode: 'practice' })
 
 function percent(known: number, total: number) {
   return total > 0 ? Math.round((known / total) * 100) : 0
@@ -180,8 +254,17 @@ function CourseProgress({ title, summary }: { title: string; summary: StudyCours
   )
 }
 
-/** Every chapter and line of the playbook's course, each one a lesson to start. */
-function ChapterBrowser({ username, link }: { username: string; link: CourseLink }) {
+/** Every chapter and line the playbook trains in its course, each one a lesson to start. */
+function ChapterBrowser({
+  username,
+  link,
+  chapters,
+}: {
+  username: string
+  link: CourseLink
+  /** The playbook's own chapters, by position. Left out: the whole course. */
+  chapters?: number[]
+}) {
   const detail = useStudyCourse(username, link.summary?.id ?? null)
   const [openChapter, setOpenChapter] = useState<number | null>(null)
 
@@ -195,14 +278,14 @@ function ChapterBrowser({ username, link }: { username: string; link: CourseLink
       />
     )
   }
-  const course = detail.data
-  const shown = openChapter ?? course.chapters[0]?.id ?? null
-  if (course.chapters.length === 0) {
+  const own = scopedChapters(detail.data, chapters)
+  const shown = openChapter ?? own[0]?.id ?? null
+  if (own.length === 0) {
     return <p className="muted">This course has no lines to train yet.</p>
   }
   return (
     <div className="study-chapters">
-      {course.chapters.map((chapter) => {
+      {own.map((chapter) => {
         const open = shown === chapter.id
         const chapterDue = chapter.lines.reduce((sum, line) => sum + line.due_moves, 0)
         return (
@@ -286,19 +369,28 @@ export function playbookSpeech(playbook: MasterPlaybook): string {
 function PlaybookReader({
   playbook,
   concreteFixes,
+  summary,
   onLoadBoard,
   onPlayOut,
   courseFor,
   browsing: browsingIds,
   onBrowse,
+  onDrillFixes,
   username,
 }: BoardHandlers & {
   playbook: MasterPlaybook
   concreteFixes?: ConcreteOpeningFix[]
+  /** The course's counts for this playbook's own chapters, once the player has the course. */
+  summary?: StudyCourseSummary
 }) {
   const link = courseFor(playbook)
   const browsing = browsingIds.has(playbook.id)
-  const due = link?.summary?.due_moves ?? 0
+  const due = summary?.due_moves ?? 0
+  // The mistakes that can be asked on the board, in the order the card lists them.
+  const drillable = useMemo(
+    () => drillableFixes(concreteFixes ?? []).map((entry) => entry.fix),
+    [concreteFixes],
+  )
   const speech = playbookSpeech(playbook)
   const side = playbook.color === 'both' ? undefined : playbook.color
 
@@ -322,7 +414,7 @@ function PlaybookReader({
         ) : null}
       </div>
 
-      {link?.summary ? <CourseProgress summary={link.summary} title={playbook.title} /> : null}
+      {summary ? <CourseProgress summary={summary} title={playbook.title} /> : null}
 
       {link || playbook.tabiya_fen ? (
         <div className="study-playbook__actions">
@@ -394,7 +486,9 @@ function PlaybookReader({
               <ChevronRight aria-hidden="true" size={14} />
             )}
           </button>
-          {browsing ? <ChapterBrowser link={link} username={username} /> : null}
+          {browsing ? (
+            <ChapterBrowser chapters={playbook.course_chapters} link={link} username={username} />
+          ) : null}
         </div>
       ) : null}
       {playbook.tabiya_label ? (
@@ -403,27 +497,59 @@ function PlaybookReader({
 
       {concreteFixes && concreteFixes.length > 0 ? (
         <div className="study-block study-block--fixes">
-          <h4 className="study-block__title">
-            <Target aria-hidden="true" size={14} />
-            Repeated mistakes from your games
-          </h4>
+          <div className="study-block__head">
+            <h4 className="study-block__title">
+              <Target aria-hidden="true" size={14} />
+              Repeated mistakes from your games
+            </h4>
+            {drillable.length > 0 ? (
+              <Button
+                onClick={() => onDrillFixes(playbook, drillable)}
+                type="button"
+                variant="primary"
+              >
+                <Play aria-hidden="true" size={14} />
+                Drill your mistakes
+              </Button>
+            ) : null}
+          </div>
           <ul className="study-list">
-            {concreteFixes.map((fix) => (
-              <li className="study-fix-row" key={`${fix.fen}-${fix.played_san}`}>
-                <span>
-                  <strong>{fix.opening_name || 'Your line'}:</strong> played{' '}
-                  <code>{fix.played_san}</code> {fix.occurrences}x (avg -{fix.average_loss_cp} cp).
-                  Switch to <code>{fix.best_san}</code>.
-                </span>
-                <Button
-                  onClick={() => onLoadBoard(fix.fen, playbook.color, fix.last_move_uci)}
-                  type="button"
-                  variant="ghost"
-                >
-                  Inspect
-                </Button>
-              </li>
-            ))}
+            {concreteFixes.map((fix) => {
+              const order = drillable.indexOf(fix)
+              return (
+                <li className="study-fix-row" key={`${fix.fen}-${fix.played_san}`}>
+                  <span className="study-fix-row__text">
+                    <strong>{fix.opening_name || 'Your line'}:</strong> played{' '}
+                    <code>{fix.played_san}</code> {fix.occurrences}x (avg -{fix.average_loss_cp}{' '}
+                    cp). Switch to <code>{fix.best_san}</code>.
+                  </span>
+                  <span className="study-fix-row__actions">
+                    {order >= 0 ? (
+                      <Button
+                        aria-label={`Drill the ${fix.played_san} mistake`}
+                        // This mistake first, then the rest in the card's order.
+                        onClick={() =>
+                          onDrillFixes(playbook, [
+                            ...drillable.slice(order),
+                            ...drillable.slice(0, order),
+                          ])
+                        }
+                        type="button"
+                      >
+                        Drill
+                      </Button>
+                    ) : null}
+                    <Button
+                      onClick={() => onLoadBoard(fix.fen, playbook.color, fix.last_move_uci)}
+                      type="button"
+                      variant="ghost"
+                    >
+                      Inspect
+                    </Button>
+                  </span>
+                </li>
+              )
+            })}
           </ul>
         </div>
       ) : null}
@@ -591,6 +717,23 @@ function PlaybookReader({
   )
 }
 
+/** The side the player has an opening as: the server's count, else the playbook's own. */
+export function recommendationColor(item: StudyRecommendation): MasterPlaybook['color'] {
+  return item.color ?? item.playbook.color
+}
+
+/** The openings for one side. A playbook for both sides belongs to each. */
+export function openingsFor(
+  items: StudyRecommendation[],
+  side: OpeningSide,
+): StudyRecommendation[] {
+  if (side === 'all') return items
+  return items.filter((item) => {
+    const color = recommendationColor(item)
+    return color === side || color === 'both'
+  })
+}
+
 function PlaybookCard({
   playbook,
   expanded,
@@ -607,6 +750,17 @@ function PlaybookCard({
   handlers: BoardHandlers
 }) {
   const link = handlers.courseFor(playbook)
+  const side = recommendation ? recommendationColor(recommendation) : playbook.color
+  const games = recommendation?.games ?? 0
+  const scope = playbook.course_chapters
+  const scoped = Boolean(scope?.length) && link?.summary != null
+  // A playbook with chapters of its own counts those, not the whole shared
+  // course. An open card reads the course for it; a closed one uses what is cached.
+  const detail = useQuery({
+    ...courseQueryOptions(handlers.username, scoped ? (link?.summary?.id ?? null) : null),
+    enabled: scoped && expanded,
+  })
+  const summary = link?.summary ? scopedSummary(link.summary, detail.data, scope) : undefined
   return (
     <article className={`study-card${expanded ? ' study-card--open' : ''}`}>
       <button
@@ -620,12 +774,27 @@ function PlaybookCard({
           <div className="study-card__title-row">
             <strong>{playbook.title}</strong>
             <span className="study-chip">{CATEGORY_LABELS[playbook.category]}</span>
-            <DueBadge summary={link?.summary} />
+            {playbook.category === 'opening' && side !== 'both' ? (
+              <span className="study-chip">{side === 'white' ? 'White' : 'Black'}</span>
+            ) : null}
+            <DueBadge summary={summary} />
           </div>
           {recommendation ? (
             <>
               <span className="study-card__reason">{recommendation.reason}</span>
               <span className="muted study-card__evidence">{recommendation.evidence}</span>
+              {games > 0 ? (
+                <div className="study-card__record">
+                  <ResultBar
+                    draws={recommendation.draws ?? 0}
+                    losses={recommendation.losses ?? 0}
+                    wins={recommendation.wins ?? 0}
+                  />
+                  <span className="muted">
+                    {games.toLocaleString()} {games === 1 ? 'game' : 'games'}
+                  </span>
+                </div>
+              ) : null}
               <div className="study-card__metrics">
                 <span>
                   {recommendation.metric_label}: <strong>{recommendation.current_value}</strong>
@@ -647,6 +816,7 @@ function PlaybookCard({
             {...handlers}
             concreteFixes={recommendation?.concrete_fixes}
             playbook={playbook}
+            summary={summary}
           />
         </div>
       ) : null}
@@ -654,12 +824,21 @@ function PlaybookCard({
   )
 }
 
-type GuideView = 'recommended' | 'library'
+type GuideView = 'openings' | 'mastery' | 'library'
+type OpeningSide = 'all' | 'white' | 'black'
+
+const OPENING_SIDES: { id: OpeningSide; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'white', label: 'White' },
+  { id: 'black', label: 'Black' },
+]
 
 /**
- * Playbooks: every playbook matched to the player's weaknesses, and the whole
- * library, each one a guide to read and, when it has one, a course to train
- * move by move on the board without leaving the card.
+ * Playbooks, openings first: every opening the player plays, by colour, with
+ * their record and the mistakes they repeat in it; then the playbooks for the
+ * rest of the game; then the whole library. Each one is a guide to read and,
+ * when it has one, a course to train move by move on the board without leaving
+ * the card.
  */
 export function StudyGuide({
   username,
@@ -679,10 +858,13 @@ export function StudyGuide({
   const courses = useStudyCourses(username)
   const importer = useImportStudyCourse(username)
   const queryClient = useQueryClient()
-  const [view, setView] = useState<GuideView>('recommended')
+  // Null until a tab is chosen: the default depends on what the player has.
+  const [view, setView] = useState<GuideView | null>(null)
+  const [sideFilter, setSideFilter] = useState<OpeningSide>('all')
   const [categoryFilter, setCategoryFilter] = useState<'all' | MasterPlaybook['category']>('all')
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [lesson, setLesson] = useState<Lesson | null>(null)
+  const [fixDrill, setFixDrill] = useState<FixDrill | null>(null)
   const [browsing, setBrowsing] = useState<ReadonlySet<string>>(() => new Set())
   const [busyPreset, setBusyPreset] = useState<string | null>(null)
   const [courseError, setCourseError] = useState<{ presetId: string; message: string } | null>(null)
@@ -693,7 +875,7 @@ export function StudyGuide({
   useEffect(() => stopSpeech, [])
   useEffect(() => {
     stopSpeech()
-  }, [view, categoryFilter])
+  }, [view, categoryFilter, sideFilter])
 
   const byPreset = useMemo(() => {
     const found = new Map<string, StudyCourseSummary>()
@@ -741,27 +923,18 @@ export function StudyGuide({
   async function ensureCourse(presetId: string): Promise<StudyCourseDetail> {
     const owned = byPreset.get(presetId)
     if (!owned) return importer.mutateAsync({ preset_id: presetId })
-    return queryClient.fetchQuery({
-      queryKey: studyCourseQueryKey(username, owned.id),
-      queryFn: async ({ signal }) => {
-        const { data: course } = await api.get<StudyCourseDetail>(
-          `/api/study/courses/${owned.id}`,
-          { params: { username }, signal },
-        )
-        return course
-      },
-      staleTime: 60 * 1000,
-    })
+    return queryClient.fetchQuery(courseQueryOptions(username, owned.id))
   }
 
-  async function prepare(presetId: string, pick?: LessonPick) {
+  /** Starts a lesson from the playbook's own chapters of the course, adding the course first. */
+  async function prepare(presetId: string, pick?: LessonPick, chapters?: number[]) {
     if (busyPreset) return
     setBusyPreset(presetId)
     setCourseError(null)
     try {
       const course = await ensureCourse(presetId)
       if (!pick) return
-      const { queue, mode } = pick(course)
+      const { queue, mode } = pick(scopedLines(course, chapters))
       if (queue.length === 0) {
         setCourseError({ presetId, message: 'This course has no lines to train yet.' })
         return
@@ -775,6 +948,7 @@ export function StudyGuide({
         at: 0,
         mode,
         run: 0,
+        chapters,
       })
     } catch (failure) {
       setCourseError({
@@ -793,7 +967,7 @@ export function StudyGuide({
       summary: byPreset.get(presetId),
       busy: busyPreset === presetId,
       error: courseError?.presetId === presetId ? courseError.message : null,
-      onLesson: (pick) => void prepare(presetId, pick),
+      onLesson: (pick) => void prepare(presetId, pick, playbook.course_chapters),
       onEnsure: () => void prepare(presetId),
     }
   }
@@ -806,7 +980,10 @@ export function StudyGuide({
         onSelect: () => setLesson({ ...current, at: current.at + 1, run: current.run + 1 }),
       }
     }
-    const lines = lessonDetail.data ? courseLines(lessonDetail.data) : current.queue
+    // Only the playbook's own chapters: the next line is never another opening's.
+    const lines = lessonDetail.data
+      ? scopedLines(lessonDetail.data, current.chapters)
+      : current.queue
     const due = lines.find((other) => other.due_moves > 0 && other.id !== line.id)
     if (due) {
       return {
@@ -832,7 +1009,13 @@ export function StudyGuide({
   }
 
   if (lesson) {
-    const line = lesson.queue[lesson.at]
+    // The course as it stands now: the queue was read when the lesson began, and
+    // the moves learned since decide where the next line starts.
+    const queued = lesson.queue[lesson.at]
+    const line =
+      (lessonDetail.data &&
+        scopedLines(lessonDetail.data).find((candidate) => candidate.id === queued.id)) ||
+      queued
     return (
       <div className="study-guide">
         <StudyCourseTrainer
@@ -848,6 +1031,21 @@ export function StudyGuide({
           onPlayOut={sendPlayOut}
           onPracticeAgain={() => setLesson({ ...lesson, mode: 'practice', run: lesson.run + 1 })}
           username={username}
+        />
+      </div>
+    )
+  }
+
+  if (fixDrill) {
+    return (
+      <div className="study-guide">
+        <StudyFixTrainer
+          color={fixDrill.color}
+          fixes={fixDrill.fixes}
+          key={fixDrill.run}
+          onClose={() => setFixDrill(null)}
+          onPlayOut={sendPlayOut}
+          title={fixDrill.title}
         />
       </div>
     )
@@ -879,19 +1077,74 @@ export function StudyGuide({
         else next.delete(playbookId)
         return next
       }),
+    onDrillFixes: (playbook, fixes) => {
+      if (fixes.length === 0) return
+      onBeginDrill?.()
+      setFixDrill((current) => ({
+        title: playbook.title,
+        color: playbook.color,
+        fixes,
+        run: (current?.run ?? 0) + 1,
+      }))
+    },
     username,
   }
-  const activeExpanded = expandedId ?? data.recommended[0]?.playbook_id ?? null
+  // A server that predates the split sends one list; the category splits it.
+  const yourOpenings =
+    data.your_openings ?? data.recommended.filter((item) => item.playbook.category === 'opening')
+  const masterySkills =
+    data.mastery_skills ?? data.recommended.filter((item) => item.playbook.category !== 'opening')
+  // Openings first. Only a player with none starts on the rest of the game.
+  const activeView: GuideView =
+    view ?? (yourOpenings.length === 0 && masterySkills.length > 0 ? 'mastery' : 'openings')
+  const shownOpenings = openingsFor(yourOpenings, sideFilter)
   const filteredCatalog =
     categoryFilter === 'all'
       ? data.catalog
       : data.catalog.filter((pb) => pb.category === categoryFilter)
 
+  // A new tab or filter opens on its own first card, not on one left open elsewhere.
+  function chooseView(next: GuideView) {
+    setView(next)
+    setExpandedId(null)
+  }
+
+  /** A list of playbooks matched to the player, its first card open until another is chosen. */
+  function recommendationCards(items: StudyRecommendation[]) {
+    const first = items[0]?.playbook_id ?? null
+    const open = expandedId ?? first
+    return (
+      <div className="study-cards">
+        {items.map((item, idx) => (
+          <PlaybookCard
+            expanded={open === item.playbook_id}
+            handlers={handlers}
+            key={item.playbook_id}
+            onToggle={() =>
+              setExpandedId((current) =>
+                (current ?? first) === item.playbook_id ? '' : item.playbook_id,
+              )
+            }
+            playbook={item.playbook}
+            rank={idx + 1}
+            recommendation={item}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  const tabs: { id: GuideView; label: string }[] = [
+    { id: 'openings', label: `Your Openings (${yourOpenings.length})` },
+    { id: 'mastery', label: `Middlegame & Endgames (${masterySkills.length})` },
+    { id: 'library', label: `All Playbooks (${data.catalog.length})` },
+  ]
+
   return (
     <div className="study-guide">
       <div className="study-guide__intro">
         <div className="study-guide__headline">
-          <strong>Master Playbooks Matched to Your Weaknesses</strong>
+          <strong>Playbooks for the Openings You Play</strong>
           <span className="muted">
             {data.player_snapshot.latest_rating
               ? `Rated ${data.player_snapshot.latest_rating}`
@@ -904,56 +1157,65 @@ export function StudyGuide({
               : ''}
           </span>
           <span className="muted">
-            Start learning steps through each lesson on the board with arrows and explanations, then
-            Practice tests you from memory.
+            Start with your openings, one colour at a time. Start learning walks each line on the
+            board, then Practice tests you from memory.
           </span>
         </div>
 
         <div aria-label="Study Guide view" className="study-tabs" role="group">
-          <button
-            aria-pressed={view === 'recommended'}
-            className={`study-tabs__btn${view === 'recommended' ? ' study-tabs__btn--active' : ''}`}
-            onClick={() => setView('recommended')}
-            type="button"
-          >
-            For your weaknesses ({data.recommended.length})
-          </button>
-          <button
-            aria-pressed={view === 'library'}
-            className={`study-tabs__btn${view === 'library' ? ' study-tabs__btn--active' : ''}`}
-            onClick={() => setView('library')}
-            type="button"
-          >
-            All Playbooks ({data.catalog.length})
-          </button>
+          {tabs.map((tab) => (
+            <button
+              aria-pressed={activeView === tab.id}
+              className={`study-tabs__btn${activeView === tab.id ? ' study-tabs__btn--active' : ''}`}
+              key={tab.id}
+              onClick={() => chooseView(tab.id)}
+              type="button"
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      {view === 'recommended' ? (
-        data.recommended.length > 0 ? (
-          <div className="study-cards">
-            {data.recommended.map((item, idx) => (
-              <PlaybookCard
-                expanded={activeExpanded === item.playbook_id}
-                handlers={handlers}
-                key={item.playbook_id}
-                onToggle={() =>
-                  setExpandedId((current) =>
-                    (current ?? data.recommended[0]?.playbook_id) === item.playbook_id
-                      ? ''
-                      : item.playbook_id,
-                  )
-                }
-                playbook={item.playbook}
-                rank={idx + 1}
-                recommendation={item}
-              />
+      {activeView === 'openings' ? (
+        <div className="study-library">
+          <div aria-label="Opening colour" className="study-filters" role="group">
+            {OPENING_SIDES.map((side) => (
+              <button
+                aria-pressed={sideFilter === side.id}
+                className={`study-chip-btn${sideFilter === side.id ? ' study-chip-btn--active' : ''}`}
+                key={side.id}
+                onClick={() => {
+                  setSideFilter(side.id)
+                  setExpandedId(null)
+                }}
+                type="button"
+              >
+                {side.label} ({openingsFor(yourOpenings, side.id).length})
+              </button>
             ))}
           </div>
+          {shownOpenings.length > 0 ? (
+            recommendationCards(shownOpenings)
+          ) : yourOpenings.length > 0 ? (
+            <p className="muted">
+              No opening playbook matches your games as {sideFilter === 'white' ? 'White' : 'Black'}{' '}
+              yet.
+            </p>
+          ) : (
+            <p className="muted">
+              No opening playbook matches your games yet. Import and analyze more games, or browse
+              All Playbooks above.
+            </p>
+          )}
+        </div>
+      ) : activeView === 'mastery' ? (
+        masterySkills.length > 0 ? (
+          recommendationCards(masterySkills)
         ) : (
           <p className="muted">
-            Import and analyze more games to unlock weakness-matched recommendations, or browse All
-            Playbooks above.
+            Nothing past the opening is matched to your games yet. Import and analyze more games, or
+            browse All Playbooks above.
           </p>
         )
       ) : (

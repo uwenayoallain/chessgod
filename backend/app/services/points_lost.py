@@ -21,15 +21,18 @@ apart than MAX_PAIR_DEPTH_GAP.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from math import exp
+from operator import itemgetter
 
 from sqlalchemy import Integer, Text, bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine_contract import MAX_PAIR_DEPTH_GAP, MIN_TRUSTED_DEPTH
 from app.models.identity import Username
-from app.models.position import Position
+from app.models.position import Position, compute_position_material
 from app.schemas.improvement import (
     LossKindOut,
     OpeningFixOut,
@@ -56,6 +59,10 @@ HEAVIER_RATIO = 1.15
 FIX_MIN_OCCURRENCES = 3
 FIX_MIN_LOSS_CP = 100
 FIX_LIMIT = 3
+STUDY_FIX_MIN_OCCURRENCES = 2
+STUDY_FIX_MIN_LOSS_CP = 80
+STUDY_FIX_LIMIT = 30
+STUDY_FIXES_PER_OPENING = 3
 
 _KIND_LABELS = {
     "left_capturable": "Left something the opponent could take",
@@ -81,7 +88,7 @@ user_games AS MATERIALIZED (
 # Read the requested games in ply order and keep each game local to its index
 # range on PostgreSQL. SQLite has no lateral joins.
 _GAME_PLIES_POSTGRES = """
-    SELECT ug.id AS game_id, ug.user_color, ug.opening_name, plies.*
+    SELECT ug.id AS game_id, ug.user_color, plies.*
     FROM user_games ug
     CROSS JOIN LATERAL (
         SELECT gp.ply, gp.position_id AS child_id, gp.move_uci, gp.move_san,
@@ -96,7 +103,7 @@ _GAME_PLIES_POSTGRES = """
 """
 
 _GAME_PLIES_SQLITE = """
-    SELECT gp.game_id, gp.ply, gp.position_id AS child_id, ug.user_color, ug.opening_name,
+    SELECT gp.game_id, gp.ply, gp.position_id AS child_id, ug.user_color,
            gp.move_uci, gp.move_san,
            LAG(gp.ply) OVER game_order AS parent_ply,
            LAG(gp.position_id) OVER game_order AS parent_id,
@@ -107,9 +114,42 @@ _GAME_PLIES_SQLITE = """
     WINDOW game_order AS (PARTITION BY gp.game_id ORDER BY gp.ply)
 """
 
-# Pick an evaluation pair only once per pair of positions. Materializing the
-# child match gives PostgreSQL two simple joins instead of a many-way join over
-# the engine and terminal rows, whose combined cardinality is hard to estimate.
+# Rank evaluations per decision. Fetch game metadata after ranking and carry
+# the suggested move's UCI only for opening fixes to keep the sort rows narrow.
+_PAIR_COLUMNS = """
+    d.game_id, d.ply, d.parent_id, d.move_uci, d.move_san, d.previous_move_uci,
+    parent.eval_cp AS before_cp, child.eval_cp AS after_cp,
+    CASE WHEN d.ply <= :opening_plies THEN parent.best_move_uci END AS best_move_uci,
+    parent.best_move_san, child.best_move_san AS reply_san
+"""
+_PAIR_SOURCE = """
+    FROM scoped_moves d
+    JOIN position_evals child ON child.position_id = d.child_id
+    JOIN position_evals parent ON parent.position_id = d.parent_id
+    WHERE parent.eval_depth IS NULL OR child.eval_depth IS NULL
+       OR ABS(parent.eval_depth - child.eval_depth) <= :max_pair_depth_gap
+"""
+_PAIR_ORDER = """
+             parent.terminal_priority + child.terminal_priority DESC,
+             COALESCE(ABS(parent.eval_depth - child.eval_depth), 0),
+             COALESCE(parent.eval_depth, 0) + COALESCE(child.eval_depth, 0) DESC
+"""
+
+_SCORED_DECISIONS_POSTGRES = f"""
+    SELECT DISTINCT ON (d.game_id, d.ply) {_PAIR_COLUMNS}
+    {_PAIR_SOURCE}
+    ORDER BY d.game_id, d.ply, {_PAIR_ORDER}
+"""
+
+_SCORED_DECISIONS_SQLITE = f"""
+    SELECT * FROM (
+        SELECT {_PAIR_COLUMNS},
+               ROW_NUMBER() OVER (PARTITION BY d.game_id, d.ply ORDER BY {_PAIR_ORDER}) AS eval_rank
+        {_PAIR_SOURCE}
+    ) ranked
+    WHERE eval_rank = 1
+"""
+
 _DECISIONS_SQL = """
 WITH
 """ + _USER_GAMES + """,
@@ -136,8 +176,7 @@ position_evals AS MATERIALIZED (
 ),
 game_plies AS (__GAME_PLIES__),
 scoped_moves AS MATERIALIZED (
-    SELECT game_id, ply, child_id, user_color,
-           CASE WHEN ply <= :opening_plies THEN opening_name END AS opening_name,
+    SELECT game_id, ply, child_id,
            CASE WHEN parent_ply = ply - 1 THEN parent_id END AS parent_id,
            CASE WHEN ply <= :opening_plies THEN move_uci END AS move_uci,
            CASE WHEN ply <= :opening_plies THEN move_san END AS move_san,
@@ -147,66 +186,24 @@ scoped_moves AS MATERIALIZED (
       AND CASE user_color WHEN 'white' THEN ply % 2 = 1
                           WHEN 'black' THEN ply % 2 = 0 ELSE FALSE END
 ),
-position_pairs AS (
-    SELECT DISTINCT parent_id, child_id FROM scoped_moves WHERE parent_id IS NOT NULL
-),
-scored_children AS MATERIALIZED (
-    SELECT pair.parent_id, pair.child_id, child.eval_cp, child.best_move_san,
-           child.terminal_priority, child.eval_depth
-    FROM position_pairs pair
-    JOIN position_evals child ON child.position_id = pair.child_id
-),
-ranked AS (
-    SELECT child.parent_id, child.child_id,
-           parent.eval_cp AS before_cp, child.eval_cp AS after_cp,
-           parent.best_move_uci, parent.best_move_san, child.best_move_san AS reply_san,
-           ROW_NUMBER() OVER (
-               PARTITION BY child.parent_id, child.child_id
-               ORDER BY parent.terminal_priority + child.terminal_priority DESC,
-                        CASE WHEN parent.eval_depth IS NULL OR child.eval_depth IS NULL THEN 0
-                             ELSE ABS(parent.eval_depth - child.eval_depth) END ASC,
-                        COALESCE(parent.eval_depth, 0) + COALESCE(child.eval_depth, 0) DESC
-           ) AS eval_rank
-    FROM scored_children child
-    JOIN position_evals parent ON parent.position_id = child.parent_id
-    WHERE parent.eval_depth IS NULL
-       OR child.eval_depth IS NULL
-       OR ABS(parent.eval_depth - child.eval_depth) <= :max_pair_depth_gap
-),
-scored_pairs AS MATERIALIZED (
-    SELECT ranked.*, (
-        SELECT lower(__BOARD_PLACEMENT__)
-        FROM positions p
-        WHERE p.id = ranked.parent_id
-    ) AS pieces
-    FROM ranked
-    WHERE ranked.eval_rank = 1
-),
+scored_decisions AS (__SCORED_DECISIONS__),
 totals AS (
     SELECT COUNT(*) AS total,
            SUM(CASE WHEN ply <= :opening_plies THEN 1 ELSE 0 END) AS opening
     FROM scoped_moves
 )
-SELECT d.ply, d.user_color, r.before_cp, r.after_cp, r.reply_san, r.best_move_san,
-       CASE WHEN d.ply <= :opening_plies THEN d.parent_id END AS parent_id,
-       d.move_uci, d.move_san,
-       CASE WHEN d.ply <= :opening_plies THEN r.best_move_uci END AS best_move_uci,
-       d.previous_move_uci,
-       d.opening_name,
-       CASE WHEN d.ply > :opening_plies THEN
-           3 * (length(pieces) - length(replace(pieces, 'n', '')))
-         + 3 * (length(pieces) - length(replace(pieces, 'b', '')))
-         + 5 * (length(pieces) - length(replace(pieces, 'r', '')))
-         + 9 * (length(pieces) - length(replace(pieces, 'q', '')))
-       END AS material,
+SELECT d.game_id, d.ply, ug.user_color, d.before_cp, d.after_cp, d.reply_san, d.best_move_san,
+       d.parent_id, d.move_uci, d.move_san, d.best_move_uci, d.previous_move_uci,
+       CASE WHEN d.ply <= :opening_plies THEN ug.opening_name END AS opening_name,
+       p.non_pawn_material,
+       CASE WHEN p.non_pawn_material IS NULL THEN p.fen END AS material_fen,
        totals.total, totals.opening
 FROM totals
-LEFT JOIN (
-    scoped_moves d
-    JOIN scored_pairs r ON r.parent_id = d.parent_id AND r.child_id = d.child_id
-) ON TRUE
-ORDER BY d.game_id, d.ply
+LEFT JOIN scored_decisions d ON TRUE
+LEFT JOIN user_games ug ON ug.id = d.game_id
+LEFT JOIN positions p ON p.id = CASE WHEN d.ply > :opening_plies THEN d.parent_id END
 """
+
 
 _AFTER_OPENING_SQL = """
 WITH
@@ -269,6 +266,7 @@ def out_of_opening(rows) -> list[OutOfOpeningOut]:
     return out
 
 
+@lru_cache(maxsize=4096)
 def expected_score(cp: int) -> float:
     """The mover's expected score at `cp`, on the curve Lichess uses for accuracy."""
 
@@ -302,10 +300,10 @@ def loss_kind(loss_cp: int, reply_san: str | None, best_san: str | None) -> str:
     return "quiet"
 
 
-def _phase(ply: int, material: int | None) -> str:
+def _phase(ply: int, non_pawn_material: int | None) -> str:
     if ply <= OPENING_PLIES:
         return "opening"
-    if material is not None and material <= ENDGAME_MATERIAL:
+    if non_pawn_material is not None and non_pawn_material <= ENDGAME_MATERIAL:
         return "endgame"
     return "middlegame"
 
@@ -319,6 +317,99 @@ class _Fix:
     best: Counter = field(default_factory=Counter)
     previous: Counter = field(default_factory=Counter)
     openings: Counter = field(default_factory=Counter)
+
+    def record(
+        self,
+        loss_cp: int,
+        chance: float,
+        played_san: str,
+        best_move_uci: str | None,
+        best_move_san: str | None,
+        previous_move_uci: str | None,
+        opening_name: str | None,
+    ) -> None:
+        self.occurrences += 1
+        self.loss_cp += loss_cp
+        self.lost += chance
+        self.played_san = played_san
+        if best_move_uci:
+            self.best[best_move_uci, best_move_san] += 1
+        self.previous[previous_move_uci] += 1
+        if opening_name:
+            self.openings[opening_name] += 1
+
+
+_FixKey = tuple[int, str, str | None, str | None]
+
+
+@dataclass
+class StudyOpeningFixes:
+    """Collect fixes for the named opening groups the guide will display."""
+
+    groups: Mapping[tuple[str, str], str]
+    rows: list[OpeningFixOut] = field(default_factory=list)
+
+
+def _rank_fixes(
+    fixes: dict[_FixKey, _Fix], *, min_occurrences: int, min_loss_cp: int,
+) -> list[tuple[_FixKey, _Fix]]:
+    return sorted(
+        (
+            (key, fix)
+            for key, fix in fixes.items()
+            if fix.occurrences >= min_occurrences
+            and fix.loss_cp >= min_loss_cp * fix.occurrences
+            and fix.best
+            and fix.best.most_common(1)[0][0][0] != key[1]
+        ),
+        key=lambda item: item[1].lost,
+        reverse=True,
+    )
+
+
+def _choose_study_fixes(
+    fixes: dict[_FixKey, _Fix], groups: Mapping[tuple[str, str], str],
+) -> list[tuple[_FixKey, _Fix]]:
+    ranked = _rank_fixes(
+        fixes, min_occurrences=STUDY_FIX_MIN_OCCURRENCES, min_loss_cp=STUDY_FIX_MIN_LOSS_CP,
+    )
+    count: Counter[str] = Counter()
+    by_slot: list[list[tuple[_FixKey, _Fix]]] = [[] for _ in range(STUDY_FIXES_PER_OPENING)]
+    for key, fix in ranked:
+        _, _, color, name = key
+        group = groups.get((color or "", name or ""))
+        if group is not None and count[group] < STUDY_FIXES_PER_OPENING:
+            by_slot[count[group]].append((key, fix))
+            count[group] += 1
+    # Give each opening its strongest example before filling the second and third slots.
+    return [candidate for slot in by_slot for candidate in slot][:STUDY_FIX_LIMIT]
+
+
+def _opening_fix_rows(
+    chosen: list[tuple[_FixKey, _Fix]], fens: dict[int, str],
+) -> list[OpeningFixOut]:
+    rows = []
+    for (position_id, move_uci, _, _), fix in chosen:
+        fen = fens.get(position_id)
+        if fen is None:
+            continue
+        (best_uci, best_san), _ = fix.best.most_common(1)[0]
+        rows.append(
+            OpeningFixOut(
+                position_id=position_id,
+                fen=fen,
+                last_move_uci=fix.previous.most_common(1)[0][0],
+                side_to_move="white" if fen.split(" ")[1] == "w" else "black",
+                opening_name=fix.openings.most_common(1)[0][0] if fix.openings else None,
+                played_san=fix.played_san,
+                played_uci=move_uci,
+                best_san=best_san or best_uci,
+                best_uci=best_uci,
+                occurrences=fix.occurrences,
+                average_loss_cp=round(fix.loss_cp / fix.occurrences),
+            )
+        )
+    return rows
 
 
 def opening_verdict(phases: list[PhaseLossOut]) -> str:
@@ -349,13 +440,16 @@ async def build_points_lost(
     color: str,
     time_class: str,
     min_user_rating: int,
+    study_opening_fixes: StudyOpeningFixes | None = None,
 ) -> PointsLostOut:
+    """Build the points report and optionally collect opening-specific Study Guide fixes."""
     postgres = session.bind is not None and session.bind.dialect.name == "postgresql"
-    placement = (
-        "split_part(p.fen, ' ', 1)" if postgres else "substr(p.fen, 1, instr(p.fen, ' ') - 1)"
-    )
     game_plies = _GAME_PLIES_POSTGRES if postgres else _GAME_PLIES_SQLITE
-    sql = _DECISIONS_SQL.replace("__BOARD_PLACEMENT__", placement).replace("__GAME_PLIES__", game_plies)
+    scored = _SCORED_DECISIONS_POSTGRES if postgres else _SCORED_DECISIONS_SQLITE
+    sql = (
+        _DECISIONS_SQL.replace("__GAME_PLIES__", game_plies)
+        .replace("__SCORED_DECISIONS__", scored)
+    )
     params = {
         "username": username,
         "color": color,
@@ -377,6 +471,9 @@ async def build_points_lost(
     ).all()
     total_decisions = int(rows[0].total or 0)
     total_opening = int(rows[0].opening or 0)
+    # The database already orders candidates for ranking. Sorting the returned
+    # rows here avoids a second database sort that can spill for large libraries.
+    rows = sorted(rows, key=itemgetter(0, 1))
 
     count: Counter[str] = Counter()
     lost: defaultdict[str, float] = defaultdict(float)
@@ -385,20 +482,24 @@ async def build_points_lost(
     big_moves = 0
     big_lost = 0.0
     all_lost = 0.0
-    fixes: defaultdict[tuple[int, str], _Fix] = defaultdict(_Fix)
+    fixes: defaultdict[_FixKey, _Fix] = defaultdict(_Fix)
+    fixes_by_opening: defaultdict[_FixKey, _Fix] = defaultdict(_Fix)
 
     for (
-        ply, user_color, before_cp, after_cp, reply_san, best_move_san, parent_id,
-        move_uci, move_san, best_move_uci, previous_move_uci, opening_name, material, _, _,
+        _, ply, user_color, before_cp, after_cp, reply_san, best_move_san, parent_id,
+        move_uci, move_san, best_move_uci, previous_move_uci, opening_name, material, material_fen,
+        _, _,
     ) in rows:
         if ply is None:
             continue
         sign = 1 if user_color == "white" else -1
-        before = sign * int(before_cp)
-        after = sign * int(after_cp)
-        chance = max(0.0, expected_score(before) - expected_score(after))
-        loss_cp = max(0, before - after)
-        phase = _phase(int(ply), material)
+        before = sign * before_cp
+        after = sign * after_cp
+        loss_cp = before - after
+        chance = expected_score(before) - expected_score(after) if loss_cp > 0 else 0.0
+        if material is None and material_fen is not None:
+            material = compute_position_material(material_fen)
+        phase = _phase(ply, material)
         count[phase] += 1
         lost[phase] += chance
         all_lost += chance
@@ -407,16 +508,16 @@ async def build_points_lost(
             big_lost += chance
         if phase == "opening":
             if parent_id is not None and move_uci:
-                fix = fixes[int(parent_id), move_uci]
-                fix.occurrences += 1
-                fix.loss_cp += loss_cp
-                fix.lost += chance
-                fix.played_san = move_san or move_uci
-                if best_move_uci:
-                    fix.best[best_move_uci, best_move_san] += 1
-                fix.previous[previous_move_uci] += 1
-                if opening_name:
-                    fix.openings[opening_name] += 1
+                evidence = (
+                    max(0, loss_cp), chance, move_san or move_uci, best_move_uci, best_move_san,
+                    previous_move_uci, opening_name,
+                )
+                fixes[parent_id, move_uci, None, None].record(*evidence)
+                if (
+                    study_opening_fixes is not None
+                    and (user_color, opening_name or "") in study_opening_fixes.groups
+                ):
+                    fixes_by_opening[parent_id, move_uci, user_color, opening_name].record(*evidence)
         else:
             kind = loss_kind(loss_cp, reply_san, best_move_san)
             kind_count[kind] += 1
@@ -461,51 +562,25 @@ async def build_points_lost(
         for key, label in _KIND_LABELS.items()
     ]
 
-    chosen = sorted(
-        (
-            (key, fix)
-            for key, fix in fixes.items()
-            if fix.occurrences >= FIX_MIN_OCCURRENCES
-            and fix.loss_cp / fix.occurrences >= FIX_MIN_LOSS_CP
-            and fix.best
-            and fix.best.most_common(1)[0][0][0] != key[1]
-        ),
-        key=lambda item: item[1].lost,
-        reverse=True,
+    chosen = _rank_fixes(
+        fixes, min_occurrences=FIX_MIN_OCCURRENCES, min_loss_cp=FIX_MIN_LOSS_CP,
     )[:FIX_LIMIT]
+    study_chosen = (
+        _choose_study_fixes(fixes_by_opening, study_opening_fixes.groups)
+        if study_opening_fixes is not None else []
+    )
+    fix_positions = {key[0] for key, _ in chosen + study_chosen}
     fens = {}
-    if chosen:
+    if fix_positions:
         fens = dict(
             (
                 await session.execute(
                     select(Position.id, Position.fen).where(
-                        Position.id.in_([key[0] for key, _ in chosen])
+                        Position.id.in_(fix_positions)
                     )
                 )
             ).all()
         )
-    opening_fixes = []
-    for (position_id, move_uci), fix in chosen:
-        fen = fens.get(position_id)
-        if fen is None:
-            continue
-        (best_uci, best_san), _ = fix.best.most_common(1)[0]
-        opening_fixes.append(
-            OpeningFixOut(
-                position_id=position_id,
-                fen=fen,
-                last_move_uci=fix.previous.most_common(1)[0][0],
-                side_to_move="white" if fen.split(" ")[1] == "w" else "black",
-                opening_name=fix.openings.most_common(1)[0][0] if fix.openings else None,
-                played_san=fix.played_san,
-                played_uci=move_uci,
-                best_san=best_san or best_uci,
-                best_uci=best_uci,
-                occurrences=fix.occurrences,
-                average_loss_cp=round(fix.loss_cp / fix.occurrences),
-            )
-        )
-
     after_opening = (
         await session.execute(
             text(_AFTER_OPENING_SQL).bindparams(
@@ -517,6 +592,9 @@ async def build_points_lost(
             )},
         )
     ).all()
+
+    if study_opening_fixes is not None:
+        study_opening_fixes.rows.extend(_opening_fix_rows(study_chosen, fens))
 
     return PointsLostOut(
         username=username,
@@ -530,7 +608,7 @@ async def build_points_lost(
         big_error_share_of_moves=round(big_moves / analyzed, 4) if analyzed else 0.0,
         big_error_share_of_loss=round(big_lost / all_lost, 4) if all_lost else 0.0,
         kinds=kinds,
-        opening_fixes=opening_fixes,
+        opening_fixes=_opening_fix_rows(chosen, fens),
         opening_verdict=opening_verdict(phases),
         out_of_opening=out_of_opening(after_opening),
     )

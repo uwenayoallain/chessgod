@@ -33,6 +33,7 @@ from app.services.study_courses import (
     lichess_study_id,
     parse_pgn_chapters,
 )
+from app.services.study_curriculum import PLAYBOOK_BY_ID
 from app.services.training import LEVEL_INTERVALS
 from app.utils.fen import normalize_fen
 
@@ -86,6 +87,130 @@ def test_builtin_presets_have_legal_annotated_main_lines_and_variations(preset_i
                 legal_move = board.parse_uci(move["uci"])
                 assert move["san"] == board.san(legal_move)
                 board.push(legal_move)
+
+
+OPENING_PRESETS_ADDED_FOR_UNMATCHED_GAMES = (
+    "french_pirc_white", "philidor_petrov_white", "bishops_e5_sidelines_black", "ruy_lopez_black",
+)
+
+
+def test_eleven_builtin_presets_are_offered():
+    assert len(BUILTIN_COURSE_PRESETS) == 11
+    assert set(OPENING_PRESETS_ADDED_FOR_UNMATCHED_GAMES) <= set(BUILTIN_COURSE_PRESETS)
+    assert all(preset_id == preset["id"] for preset_id, preset in BUILTIN_COURSE_PRESETS.items())
+
+
+def test_every_playbook_links_an_existing_preset():
+    from app.services.study_curriculum import PLAYBOOKS
+
+    for playbook in PLAYBOOKS:
+        assert playbook.course_preset_id is None or playbook.course_preset_id in BUILTIN_COURSE_PRESETS, playbook.id
+
+
+def test_ruy_lopez_black_teaches_three_ruy_lopez_chapters_to_move_ten():
+    preset = BUILTIN_COURSE_PRESETS["ruy_lopez_black"]
+    assert preset["color"] == "black"
+    chapters = parse_pgn_chapters(preset["pgn"], preset["color"])
+    assert [chapter["title"].split(":")[0] for chapter in chapters] == [
+        "Closed Ruy Lopez", "Exchange Ruy Lopez", "Ruy Lopez sidelines",
+    ]
+    expected_openings = (
+        ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7", "Re1", "b5", "Bb3", "d6", "c3", "O-O"],
+        ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Bxc6", "dxc6"],
+        ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6"],
+    )
+    for chapter, opening in zip(chapters, expected_openings, strict=True):
+        assert 3 <= len(chapter["lines"]) <= 4, chapter["title"]
+        main = [move["san"] for move in chapter["lines"][0]["moves"]]
+        assert main[:len(opening)] == opening, chapter["title"]
+        # Main lines reach moves 10 to 12, and every variation reaches move 10.
+        assert 20 <= len(main) <= 24, chapter["title"]
+        assert all(len(line["moves"]) >= 20 for line in chapter["lines"]), chapter["title"]
+    lines = {
+        tuple(move["san"] for move in line["moves"])
+        for chapter in chapters for line in chapter["lines"]
+    }
+    for prefix in (
+        ("h3", "Na5", "Bc2", "c5"),  # Chigorin
+        ("c3", "O-O", "d4", "Bg4"),  # 9.d4 pin
+        ("Bb3", "O-O", "a4", "Bb7"),  # Anti-Marshall
+        ("O-O", "f6", "d4", "exd4"),  # Exchange, Gligoric
+        ("dxc6", "d4", "exd4", "Qxd4", "Qxd4", "Nxd4", "Bd7"),
+        ("dxc6", "Nc3", "f6", "d4", "exd4", "Qxd4", "Qxd4", "Nxd4", "c5"),
+        ("Nf6", "d3", "b5", "Bb3", "Bc5"),
+        ("Nf6", "Nc3", "b5", "Bb3", "Be7"),
+        ("Nf6", "Qe2", "b5", "Bb3", "Bc5"),
+    ):
+        assert any(
+            line[index:index + len(prefix)] == prefix for line in lines for index in range(len(line))
+        ), prefix
+    assert "\u2014" not in preset["pgn"] and "\u2014" not in preset["description"]
+
+
+@pytest.mark.parametrize("preset_id", OPENING_PRESETS_ADDED_FOR_UNMATCHED_GAMES)
+def test_opening_presets_explain_every_move_the_player_makes(preset_id):
+    # Spoken aloud move by move, so every move the player is asked for carries
+    # its reason, an arrow and a highlight, and each chapter offers at least
+    # three continuations that reach the early middlegame.
+    preset = BUILTIN_COURSE_PRESETS[preset_id]
+    chapters = parse_pgn_chapters(preset["pgn"])
+    assert len(chapters) == 3
+    for chapter in chapters:
+        assert len(chapter["lines"]) >= 3
+        assert max(len(line["moves"]) for line in chapter["lines"]) >= 18
+        for line in chapter["lines"]:
+            for move in line["moves"]:
+                if move["side"] != "you" or move["ply"] <= 2:
+                    continue
+                assert move["comment"], (chapter["title"], line["title"], move["san"])
+                assert move["arrows"] and move["highlights"], (chapter["title"], line["title"], move["san"])
+
+
+@pytest.mark.parametrize(("playbook_id", "preset_id"), [
+    ("french_white", "french_pirc_white"),
+    ("pirc_modern_white", "french_pirc_white"),
+    ("philidor_and_e4_sidelines_white", "philidor_petrov_white"),
+    ("bishops_and_e5_sidelines_black", "bishops_e5_sidelines_black"),
+    ("reti_fianchetto_white", "philidor_petrov_white"),
+])
+def test_opening_playbooks_launch_a_preset_for_their_colour(playbook_id, preset_id):
+    playbook = PLAYBOOK_BY_ID[playbook_id]
+    assert playbook.course_preset_id == preset_id
+    preset = BUILTIN_COURSE_PRESETS[preset_id]
+    assert preset["color"] == playbook.color
+    board = chess.Board(f"{playbook.tabiya_fen} 0 1")
+    assert board.is_valid()
+    assert board.turn == (playbook.color == "white")
+    # The chapters teach the opening the playbook is about, from its first move.
+    keywords = {
+        "french_white": "French", "pirc_modern_white": "150 Attack",
+        "philidor_and_e4_sidelines_white": "Philidor", "bishops_and_e5_sidelines_black": "Bishop's Opening",
+        "reti_fianchetto_white": "Reti",
+    }
+    titles = [chapter["title"] for chapter in parse_pgn_chapters(preset["pgn"])]
+    assert any(keywords[playbook_id] in title for title in titles), titles
+
+
+@pytest.mark.parametrize(("color", "eco", "name", "playbook_id"), [
+    ("white", "C41", "Philidor Defense 3.Bc4", "philidor_and_e4_sidelines_white"),
+    ("white", "C40", "Kings Pawn Opening Kings Knight Variation", "philidor_and_e4_sidelines_white"),
+    ("white", "C42", "Petrov's Defense", "philidor_and_e4_sidelines_white"),
+    ("black", "C20", "King's Pawn Opening", "bishops_and_e5_sidelines_black"),
+    ("black", "C23", "Bishop's Opening 2...Nc6", "bishops_and_e5_sidelines_black"),
+    ("black", "C21", "Center Game", "bishops_and_e5_sidelines_black"),
+    ("black", "C42", "Petrov's Defense", "bishops_and_e5_sidelines_black"),
+    ("black", "A00", "Van t Kruijs Opening", "bishops_and_e5_sidelines_black"),
+    ("black", "A02", "Bird's Opening", "bishops_and_e5_sidelines_black"),
+    ("white", "A04", "Reti Opening Queenside and Kingside Fianchetto 2.e4", "reti_fianchetto_white"),
+    ("white", "C00", "French Defense Knight Variation", "french_white"),
+    ("white", "B07", "Pirc Defense", "pirc_modern_white"),
+])
+def test_unmatched_audit_openings_now_find_a_playbook(color, eco, name, playbook_id):
+    from app.services.study_advisor import _match_opening_playbook
+
+    playbook = _match_opening_playbook(color, eco, name)
+    assert playbook is not None and playbook.id == playbook_id
+    assert playbook.course_preset_id in BUILTIN_COURSE_PRESETS
 
 
 def test_annotated_pgn_has_custom_start_and_nested_variations():
@@ -314,6 +439,25 @@ async def test_mastery_presets_launch_from_playbook_links(course_api, playbook_i
         for line in chapter["lines"]:
             for move in line["moves"]:
                 assert move["comment"] and move["arrows"] and move["highlights"]
+
+
+@pytest.mark.asyncio
+async def test_playbooks_name_their_chapters_and_the_ruy_lopez_course_imports(course_api):
+    client, _ = course_api
+    playbooks = {item["id"]: item for item in (await client.get("/api/study/playbooks")).json()["playbooks"]}
+    assert playbooks["caro_kann_white"]["course_chapters"] == [3]
+    assert playbooks["italian_black"]["course_chapters"] == [3]
+    assert playbooks["italian_white"]["course_chapters"] == []
+    ruy = playbooks["ruy_lopez_e4_e5"]
+    assert (ruy["course_preset_id"], ruy["course_chapters"]) == ("ruy_lopez_black", [])
+
+    result = await client.post("/api/study/courses/import", json={
+        "username": "ChessFan", "preset_id": "ruy_lopez_black",
+    })
+    assert result.status_code == 201
+    course = result.json()
+    assert (course["color"], course["source_type"], course["source_ref"]) == ("black", "builtin", "ruy_lopez_black")
+    assert [len(chapter["lines"]) for chapter in course["chapters"]] == [3, 3, 3]
 
 
 @pytest.mark.asyncio
@@ -648,3 +792,48 @@ async def test_review_payload_rejects_an_out_of_range_daily_goal(course_api):
     _, review, payload, _ = await _review_setup(client)
     response = await client.post(review, json={**payload, "mode": "learn", "daily_goal": 5})
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_a_line_learned_from_its_branch_counts_when_the_shared_moves_are_known(course_api):
+    # The two lines share 1.e4 e5 2.Nf3; the trainer plays the moves already
+    # learned and asks only from the branch, so the pass sends 3.Nxe5 alone.
+    client, sessions = course_api
+    course, review, _, _ = await _review_setup(client)
+    main, branch = course["chapters"][0]["lines"][:2]
+
+    def answers(line, *, only_new: set[str] | None = None):
+        return [
+            {"fen": step["fen"], "expected_uci": step["uci"], "played_uci": step["uci"], "hinted": False}
+            for step in line["moves"]
+            if step["side"] == "you" and (only_new is None or step["uci"] in only_new)
+        ]
+
+    shared = {step["uci"] for step in main["moves"] if step["side"] == "you"}
+    new = {step["uci"] for step in branch["moves"] if step["side"] == "you"} - shared
+    assert new == {"f3e5"}
+
+    # Before the shared moves are learned, the branch alone is not the whole line.
+    early = await client.post(review, json={
+        "username": "ChessFan", "line_id": branch["id"], "mode": "learn",
+        "moves": answers(branch, only_new=new), "request_id": "branch-early",
+    })
+    assert early.status_code == 200 and early.json()["xp_gained"] == 0
+    assert early.json()["status"] == "new"
+
+    learned = await client.post(review, json={
+        "username": "ChessFan", "line_id": main["id"], "mode": "learn",
+        "moves": answers(main), "request_id": "main",
+    })
+    assert learned.json()["xp_gained"] == 15
+
+    # Now the branch, asked from where it leaves the main line, is learned and paid.
+    branch_pass = await client.post(review, json={
+        "username": "ChessFan", "line_id": branch["id"], "mode": "learn",
+        "moves": answers(branch, only_new=new), "request_id": "branch",
+    })
+    result = branch_pass.json()
+    assert result["xp_gained"] == 15
+    assert (result["status"], result["known_moves"], result["total"]) == ("learning", 3, 1)
+    kinds = [kind for kind, _ in await _events(sessions)]
+    assert kinds.count("line_learned") == 2

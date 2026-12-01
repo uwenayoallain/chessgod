@@ -41,6 +41,11 @@ export type MasterPlaybook = {
   courses: StudyCourseResource[]
   /** The built-in interactive course that trains this playbook, when there is one. */
   course_preset_id?: string | null
+  /**
+   * The chapters of that course this playbook trains, by their 1-based position.
+   * Empty or left out: the whole course.
+   */
+  course_chapters?: number[]
 }
 
 export type ConcreteOpeningFix = {
@@ -49,6 +54,9 @@ export type ConcreteOpeningFix = {
   opening_name: string | null
   played_san: string
   best_san: string
+  /** The same two moves as the board plays them. Older servers send the SAN alone. */
+  played_uci?: string
+  best_uci?: string
   occurrences: number
   average_loss_cp: number
 }
@@ -64,6 +72,13 @@ export type StudyRecommendation = {
   trend: 'improving' | 'steady' | 'worsening'
   concrete_fixes: ConcreteOpeningFix[]
   playbook: MasterPlaybook
+  /** The player's last 12 months in this opening, when the server counts them. */
+  games?: number
+  wins?: number
+  draws?: number
+  losses?: number
+  /** The side the player has it as. Falls back to the playbook's own colour. */
+  color?: 'white' | 'black' | 'both'
 }
 
 export type StudyPlayerSnapshot = {
@@ -80,6 +95,10 @@ export type StudyGuideResponse = {
   time_class: string
   player_snapshot: StudyPlayerSnapshot
   recommended: StudyRecommendation[]
+  /** Every opening the player plays, most urgent first. Older servers leave it out. */
+  your_openings?: StudyRecommendation[]
+  /** What comes after the openings: middlegame, tactics, defense, endgames, habits. */
+  mastery_skills?: StudyRecommendation[]
   catalog: MasterPlaybook[]
 }
 

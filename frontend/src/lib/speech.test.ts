@@ -135,6 +135,9 @@ function board() {
   return { speechHighlights, speechArrows }
 }
 
+/** Nothing being read and nothing just finished. The count of finished clips only grows. */
+const IDLE = { activeId: null, status: 'idle', activeCues: [], lastCompletedId: null }
+
 describe('speak', () => {
   it('fetches the narrated clip with its cues, decodes it and plays it', async () => {
     const pending = speak('a', 'Play Nf3.', { side: 'black' })
@@ -154,7 +157,7 @@ describe('speak', () => {
     expect(getSpeechState()).toMatchObject({ activeId: 'a', status: 'playing' })
 
     FakeAudio.instances[0].onended?.()
-    expect(getSpeechState()).toEqual({ activeId: null, status: 'idle', activeCues: [] })
+    expect(getSpeechState()).toMatchObject({ ...IDLE, lastCompletedId: 'a' })
   })
 
   it('sends no side when none is given', async () => {
@@ -222,7 +225,7 @@ describe('speak', () => {
     expect(signal?.aborted).toBe(true)
     expect(FakeAudio.instances).toHaveLength(0)
     expect(synth.speak).not.toHaveBeenCalled()
-    expect(getSpeechState()).toEqual({ activeId: null, status: 'idle', activeCues: [] })
+    expect(getSpeechState()).toMatchObject(IDLE)
   })
 
   it('stops the clip before it when a new one starts', async () => {
@@ -290,7 +293,7 @@ describe('speak', () => {
     expect(clip.paused).toBe(true)
     expect(clip.currentTime).toBe(0)
     expect(board()).toEqual({ speechHighlights: [], speechArrows: [] })
-    expect(getSpeechState()).toEqual({ activeId: null, status: 'idle', activeCues: [] })
+    expect(getSpeechState()).toMatchObject(IDLE)
   })
 
   it('falls back to a female browser voice when the server answers 503', async () => {
@@ -308,7 +311,7 @@ describe('speak', () => {
     expect(getSpeechState()).toMatchObject({ activeId: 'a', status: 'playing' })
 
     utterance.onend?.()
-    expect(getSpeechState()).toEqual({ activeId: null, status: 'idle', activeCues: [] })
+    expect(getSpeechState()).toMatchObject({ ...IDLE, lastCompletedId: 'a' })
   })
 
   it('pauses, resumes and lights named squares with the browser voice', async () => {
@@ -344,11 +347,84 @@ describe('speak', () => {
   })
 })
 
+describe('a clip read to its end', () => {
+  it('names the clip that finished and counts it', async () => {
+    const before = getSpeechState().completedCount
+    await speak('a', 'Take the centre.')
+    expect(getSpeechState()).toMatchObject({ lastCompletedId: null, completedCount: before })
+
+    FakeAudio.instances[0].onended?.()
+    expect(getSpeechState()).toMatchObject({
+      ...IDLE,
+      lastCompletedId: 'a',
+      completedCount: before + 1,
+    })
+  })
+
+  it('forgets the finished clip the moment another one starts', async () => {
+    await speak('a', 'First.')
+    FakeAudio.instances[0].onended?.()
+    const count = getSpeechState().completedCount
+
+    const second = speak('b', 'Second.')
+    expect(getSpeechState()).toMatchObject({
+      activeId: 'b',
+      status: 'loading',
+      lastCompletedId: null,
+      completedCount: count,
+    })
+    await second
+    expect(getSpeechState().lastCompletedId).toBeNull()
+
+    // The same clip finishing again is a new completion, seen as a change of count.
+    FakeAudio.instances[1].onended?.()
+    await speak('b', 'Second.')
+    FakeAudio.instances[2].onended?.()
+    expect(getSpeechState()).toMatchObject({ lastCompletedId: 'b', completedCount: count + 2 })
+  })
+
+  it('does not count a clip that was stopped, paused or broke off', async () => {
+    const before = getSpeechState().completedCount
+    await speak('a', 'e4 pawn. Knight to f5.')
+    await toggleSpeak('a', 'e4 pawn. Knight to f5.')
+    expect(getSpeechState()).toMatchObject({ status: 'paused', lastCompletedId: null })
+    stopSpeech()
+    expect(getSpeechState()).toMatchObject({ ...IDLE, completedCount: before })
+
+    await speak('a', 'e4 pawn. Knight to f5.')
+    FakeAudio.instances[1].onerror?.()
+    expect(getSpeechState()).toMatchObject({ ...IDLE, completedCount: before })
+
+    // A finished clip is forgotten by Stop as well.
+    await speak('a', 'e4 pawn. Knight to f5.')
+    FakeAudio.instances[2].onended?.()
+    expect(getSpeechState().lastCompletedId).toBe('a')
+    stopSpeech()
+    expect(getSpeechState()).toMatchObject({ ...IDLE, completedCount: before + 1 })
+  })
+
+  it('counts the browser voice reading to its end, and not its failure', async () => {
+    post.mockRejectedValue(new Error('offline'))
+    const before = getSpeechState().completedCount
+    await speak('a', 'Push e4.')
+    ;(synth.speak.mock.calls[0][0] as FakeUtterance).onerror?.()
+    expect(getSpeechState()).toMatchObject({ ...IDLE, completedCount: before })
+
+    await speak('b', 'Push e4.')
+    ;(synth.speak.mock.calls[1][0] as FakeUtterance).onend?.()
+    expect(getSpeechState()).toMatchObject({
+      ...IDLE,
+      lastCompletedId: 'b',
+      completedCount: before + 1,
+    })
+  })
+})
+
 describe('prefetchSpeech', () => {
   it('fills the cache so Play starts from memory without asking again', async () => {
     await prefetchSpeech('Knight to f5.', { side: 'white' })
     expect(post).toHaveBeenCalledTimes(1)
-    expect(getSpeechState()).toEqual({ activeId: null, status: 'idle', activeCues: [] })
+    expect(getSpeechState()).toMatchObject(IDLE)
 
     await toggleSpeak('a', 'Knight to f5.', { side: 'white' })
     expect(post).toHaveBeenCalledTimes(1)

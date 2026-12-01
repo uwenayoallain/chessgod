@@ -6,6 +6,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Crosshair,
   Eye,
   MessageSquareText,
   RotateCcw,
@@ -25,7 +26,15 @@ import { invalidateStudyCourses, submitStudyCourseReview } from '@/hooks/use-stu
 import { useApplyReward } from '@/hooks/use-training'
 import { PLAY_ARROW_COLOR, type BoardArrow } from '@/lib/analysis/board-guidance'
 import { play } from '@/lib/sound'
-import { prefetchSpeech, readAutoRead, speak, stopSpeech, writeAutoRead } from '@/lib/speech'
+import {
+  getSpeechState,
+  prefetchSpeech,
+  readAutoRead,
+  speak,
+  stopSpeech,
+  useSpeechState,
+  writeAutoRead,
+} from '@/lib/speech'
 import { browserTimeZone, readDailyGoal } from '@/lib/training/progress'
 import type {
   StudyCourseColor,
@@ -51,6 +60,11 @@ export const STUDY_ARROW_COLORS: Record<StudyMarkColor, string> = {
 type Phase = 'playing' | 'waiting' | 'finished'
 
 type Feedback = { kind: 'right' | 'wrong'; text: string }
+
+/** One explanation Auto-read can say: the move it belongs to, its Play button, its words. */
+type SpeechPart = { at: number; id: string; text: string }
+
+const NO_PARTS: SpeechPart[] = []
 
 export type StudyNextStep = { label: string; onSelect: () => void }
 
@@ -126,16 +140,44 @@ export function finalPosition(line: StudyCourseLine): { fen: string; lastUci: st
 }
 
 /**
+ * Where a pass through the line starts: the index of its first move to play.
+ *
+ * The lines of a chapter share their opening moves, so learning the second
+ * line started back at move one and asked again every move of the first. The
+ * leading moves the player already knows are played for them instead, and the
+ * pass picks up at the opponent's move just before the first one to ask, so
+ * that move is seen being played. Learn skips every move already taught;
+ * Practice skips only those not yet due. A line with nothing left to ask, or
+ * whose first move is the one to ask, is played from the start.
+ */
+export function resumeIndex(line: StudyCourseLine, mode: StudyTrainMode): number {
+  const known = (move: StudyCourseMove) => (move.level ?? 0) >= 1 && (mode === 'learn' || !move.due)
+  const firstAsk = line.moves.findIndex((move) => move.side === 'you' && !known(move))
+  if (firstAsk <= 0) return 0
+  const start = line.moves[firstAsk - 1]?.side === 'opponent' ? firstAsk - 1 : firstAsk
+  return line.moves.slice(0, start).some((move) => move.side === 'you') ? start : 0
+}
+
+/**
  * One line of an imported study, played on the real board.
  *
  * The opponent's moves play themselves, with the author's comment beside them.
- * In Learn mode each of the player's moves comes with its comment, the
- * author's arrows and a green arrow for the move itself. In Practice mode
- * nothing is shown until the player has tried or asked for a hint. A wrong
- * move is taken back, the right one and its comment are shown, and the player
- * plays it by hand before the line goes on. Only the first try at each move is
- * sent, and the server scores it against the line. Once the line is over, any
- * move of it can be stepped back to, with its comment and marks on the board.
+ * In Learn mode each of the player's moves comes with its comment and one
+ * green arrow for the move itself. In Practice mode nothing is shown until the
+ * player has tried or asked for a hint. A wrong move is taken back, the right
+ * one and its comment are shown, and the player plays it by hand before the
+ * line goes on. Only the first try at each move is sent, and the server scores
+ * it against the line. Once the line is over, any move of it can be stepped
+ * back to, with its comment and marks on the board.
+ *
+ * The board stays calm. While the voice reads a step, nothing is drawn but
+ * what she is naming at that word. The author's own arrows and marked squares
+ * (threats, plans) come up when she has finished, or when the player asks for
+ * them with "Show threats & marks". A move is explained once: before it in
+ * Learn, where it is not repeated after it is played, and after it in
+ * Practice, where it was played from memory. Playing an explained move cuts
+ * the voice off, and a line that ends on one ends on a quiet board: nothing
+ * is shown again until the player picks a move to look at.
  */
 export function StudyCourseTrainer({
   username,
@@ -174,7 +216,9 @@ export function StudyCourseTrainer({
   const currentNodeId = useAppStore((state) => state.currentNodeId)
   const currentNode = useAppStore((state) => state.nodes[state.currentNodeId])
 
-  const [index, setIndex] = useState(0)
+  // Starts where `begin` will put the board: the drive effect runs in the same
+  // commit as the first `begin`, so an index of 0 there would ask the first move.
+  const [index, setIndex] = useState(() => resumeIndex(line, mode))
   const [phase, setPhase] = useState<Phase>('playing')
   const [played, setPlayed] = useState<Record<number, string>>({})
   const [missed, setMissed] = useState<Record<number, boolean>>({})
@@ -184,7 +228,20 @@ export function StudyCourseTrainer({
   const [submitting, setSubmitting] = useState(false)
   // The move whose comment and marks are on the board once the line is over.
   const [reviewAt, setReviewAt] = useState<number | null>(null)
+  // The leading moves played for the player because they already know them.
+  const [skipped, setSkipped] = useState(() => resumeIndex(line, mode))
   const [autoRead, setAutoRead] = useState(readAutoRead)
+  const speech = useSpeechState()
+  // The step whose threats and marks are all on the board. A new step starts calm.
+  const [marksAt, setMarksAt] = useState<number | null>(null)
+  // The move just played from memory in Practice, explained once it is on the board.
+  const [takeaway, setTakeaway] = useState<number | null>(null)
+  // Whether the reviewed move was chosen by the player, not landed on as the line ended.
+  const [reviewPicked, setReviewPicked] = useState(false)
+  // Bumped when the board is reloaded under the marks, so they are drawn again.
+  const [boardEpoch, setBoardEpoch] = useState(0)
+  // The moves Auto-read has explained on this pass. None is read twice.
+  const autoSpoken = useRef(new Set<number>())
   const hinted = useRef<Record<number, boolean>>({})
   const expectedNodeId = useRef<string | null>(null)
   const rollbackTimer = useRef<number | null>(null)
@@ -199,6 +256,8 @@ export function StudyCourseTrainer({
     () => line.moves.map((move, at) => ({ move, at })).filter((entry) => entry.move.side === 'you'),
     [line.moves],
   )
+  // The player's moves this pass asks for: the ones after the skipped prefix.
+  const asked = useMemo(() => yours.filter(({ at }) => at >= skipped), [yours, skipped])
   const step: StudyCourseMove | undefined = line.moves[index]
   const previous: StudyCourseMove | undefined = index > 0 ? line.moves[index - 1] : undefined
   const ending = useMemo(() => finalPosition(line), [line])
@@ -227,23 +286,41 @@ export function StudyCourseTrainer({
     const move = line.moves[at]
     if (!move) return
     const after = positionAfter(line, at)
+    // Loading the position clears the board's marks; the marks effect draws this move's.
     loadPosition(after.fen, after.lastUci)
-    setTrainerArrows(authorArrows(move), after.fen)
-    setTrainerHighlights(authorHighlights(move), after.fen)
     setReviewAt(at)
+    setReviewPicked(true)
+    setBoardEpoch((value) => value + 1)
   }
 
-  function begin() {
+  function begin(fromStart = false) {
     stopSpeech()
     clearRollbackTimer()
     hinted.current = {}
+    autoSpoken.current = new Set()
     setTrainerArrows([])
     setTrainerHighlights([])
     setReviewAt(null)
+    setReviewPicked(false)
+    setMarksAt(null)
+    setTakeaway(null)
+    setBoardEpoch((value) => value + 1)
     loadPosition(fullFen(line.start_fen))
     alignBoardToUserColor(color)
+    // Play the moves already known onto the board, so the move list still
+    // shows the whole line and the pass carries on from where it branches.
+    let start = fromStart ? 0 : resumeIndex(line, mode)
+    for (let at = 0; at < start; at += 1) {
+      const after = positionAfter(line, at)
+      if (!after.lastUci) {
+        start = at
+        break
+      }
+      pushPosition(after.fen, line.moves[at].san, after.lastUci)
+    }
+    setSkipped(start)
     expectedNodeId.current = useAppStore.getState().currentNodeId
-    setIndex(0)
+    setIndex(start)
     setPlayed({})
     setMissed({})
     setFeedback(null)
@@ -274,17 +351,19 @@ export function StudyCourseTrainer({
   useEffect(() => {
     if (phase !== 'playing') return
     if (!step) {
-      const last = line.moves[line.moves.length - 1]
-      setTrainerArrows(authorArrows(last), ending.fen)
-      setTrainerHighlights(authorHighlights(last), ending.fen)
-      setReviewAt(last ? line.moves.length - 1 : null)
+      // Land on the last move only when it has something still unsaid: a move
+      // played clean from memory, or the opponent's last word. One the player
+      // read before playing it (Learn, or after a miss) is not shown again;
+      // the board stays on the final position until a move is picked.
+      const lastAt = line.moves.length - 1
+      const lastMove: StudyCourseMove | undefined = line.moves[lastAt]
+      const explained = lastMove?.side === 'you' && (mode === 'learn' || Boolean(missed[lastAt]))
+      setReviewAt(lastMove?.comment && !explained ? lastAt : null)
       setPhase('finished')
       return
     }
     if (step.side === 'you') {
       expectedNodeId.current = useAppStore.getState().currentNodeId
-      setTrainerArrows(mode === 'learn' ? askArrows(index) : [], step.fen)
-      setTrainerHighlights(mode === 'learn' ? askHighlights(index) : [], step.fen)
       setPhase('waiting')
       return
     }
@@ -312,8 +391,7 @@ export function StudyCourseTrainer({
       setIndex((value) => value + 1)
     }, OPPONENT_DELAY_MS)
     return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- askArrows reads the same line
-  }, [index, jumpToNode, mode, phase, pushPosition, setTrainerArrows, setTrainerHighlights, step])
+  }, [index, jumpToNode, line.moves.length, phase, pushPosition, step])
 
   // The player's answer: the first move made from the position being asked.
   useEffect(() => {
@@ -326,6 +404,10 @@ export function StudyCourseTrainer({
     const first = !(index in played)
     if (first) setPlayed((value) => ({ ...value, [index]: answer }))
     if (answer === step.uci) {
+      // The move was explained before it was played: she stops the moment it
+      // is on the board, and never talks over the reply or the next move. A
+      // clean Practice move was not, and its takeaway is about to be read.
+      if (mode === 'learn' || missed[index]) stopSpeech()
       play('right')
       setFeedback({
         kind: 'right',
@@ -337,23 +419,23 @@ export function StudyCourseTrainer({
             : 'now you have it'
         }.`,
       })
+      // Played from memory with nothing shown: its explanation comes now, once.
+      // In Learn, and after a miss, it was read before the move and is not repeated.
+      setTakeaway(mode === 'practice' && !missed[index] && step.comment ? index : null)
       expectedNodeId.current = currentNodeId
       setIndex((value) => value + 1)
       setPhase('playing')
       return
     }
     setMissed((value) => ({ ...value, [index]: true }))
+    setTakeaway(null)
     play('wrong')
     setFeedback({ kind: 'wrong', text: `Not ${currentNode.san ?? answer}. Play ${step.san}.` })
     const back = expectedNodeId.current
-    const arrows = askArrows(index)
-    const highlights = askHighlights(index)
-    const fen = step.fen
+    // The marks are drawn for the asked position alone, so they are back with the board.
     rollbackTimer.current = window.setTimeout(() => {
       rollbackTimer.current = null
       if (back) jumpToNode(back)
-      setTrainerArrows(arrows, fen)
-      setTrainerHighlights(highlights, fen)
     }, ROLLBACK_DELAY_MS)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new move is an answer
   }, [currentNodeId])
@@ -362,13 +444,14 @@ export function StudyCourseTrainer({
   useEffect(() => {
     if (phase !== 'finished' || submitted.current) return
     submitted.current = true
-    if (yours.length === 0) return
+    if (asked.length === 0) return
     setSubmitting(true)
     void submitStudyCourseReview(courseId, {
       username,
       line_id: line.id,
       mode,
-      moves: yours.map(({ move, at }) => ({
+      // Only what this pass asked: a skipped move was not played, so it is no miss.
+      moves: asked.map(({ move, at }) => ({
         fen: move.fen,
         expected_uci: move.uci,
         played_uci: played[at] ?? '',
@@ -387,6 +470,7 @@ export function StudyCourseTrainer({
       .finally(() => setSubmitting(false))
   }, [
     applyReward,
+    asked,
     courseId,
     line.id,
     line.title,
@@ -396,7 +480,6 @@ export function StudyCourseTrainer({
     queryClient,
     requestId,
     username,
-    yours,
   ])
 
   const recalling =
@@ -413,20 +496,32 @@ export function StudyCourseTrainer({
   function reveal() {
     if (!step || step.side !== 'you') return
     setMissed((value) => ({ ...value, [index]: true }))
+    setTakeaway(null)
     if (!(index in played)) setPlayed((value) => ({ ...value, [index]: '' }))
-    setTrainerArrows(askArrows(index), step.fen)
-    setTrainerHighlights(askHighlights(index), step.fen)
   }
 
   const shown = step?.side === 'you' && (mode === 'learn' || Boolean(missed[index]))
-  const done = yours.filter(({ at }) => at < index).length
-  const right = yours.filter(({ at }) => !missed[at] && played[at] === line.moves[at].uci).length
+  // The move and its explanation are on screen, waiting to be played.
+  const asking = phase === 'waiting' && shown
+  const showAllMarks = marksAt === index
+  // Whether the author drew anything here beyond the move itself.
+  const hasExtraMarks = asking && (askArrows(index).length > 1 || askHighlights(index).length > 0)
+  const done = asked.filter(({ at }) => at < index).length
+  const right = asked.filter(({ at }) => !missed[at] && played[at] === line.moves[at].uci).length
   const recalled = result?.recalled ?? right
-  const total = result?.total ?? yours.length
-  // What the author said about the move just played, by either side.
-  const lastNote = previous?.comment
-    ? { label: `${labels[index - 1]} ${previous.san}`, text: previous.comment }
-    : null
+  const total = result?.total ?? asked.length
+  // What the author said about the opponent's move just played. The player's
+  // own move is never repeated here: in Learn its explanation was read before
+  // it was played, and in Practice it is the takeaway below.
+  const lastNote =
+    previous?.side === 'opponent' && previous.comment
+      ? { label: `${labels[index - 1]} ${previous.san}`, text: previous.comment }
+      : null
+  const takeawayMove = takeaway != null ? line.moves[takeaway] : undefined
+  const takeawayNote =
+    takeaway != null && takeawayMove?.comment
+      ? { label: `${labels[takeaway]} ${takeawayMove.san}`, text: takeawayMove.comment }
+      : null
   const reviewed = reviewAt != null ? line.moves[reviewAt] : undefined
   const reviewNote =
     reviewAt != null && reviewed?.comment
@@ -434,75 +529,184 @@ export function StudyCourseTrainer({
       : null
   const xpGained = result?.reward?.xp_gained ?? 0
 
+  /** "5. Nf3. Why it is played." for the move at `at`; with `bare`, the move alone when it has no comment. */
+  function moveSpeech(at: number, bare = false): string {
+    const move: StudyCourseMove | undefined = line.moves[at]
+    if (!move) return ''
+    if (move.comment) return `${labels[at]} ${move.san}. ${move.comment}`
+    return bare ? `${labels[at]} ${move.san}.` : ''
+  }
+
   /**
    * What each Play button reads at step `at`, and the ids that tie the voice to
-   * its button. Auto-read reads the opponent's comment first when both are on
-   * screen, under the prompt's id so its button can pause it.
+   * its button. `parts` is what Auto-read says there, in the order it is on
+   * screen: the takeaway of the move just played from memory, the opponent's
+   * reply, then the move to play.
    */
-  function speechAt(at: number, showPrompt: boolean) {
+  function speechAt(at: number, showPrompt: boolean, takeawayAt: number | null) {
     const move: StudyCourseMove | undefined = line.moves[at]
     const before: StudyCourseMove | undefined = at > 0 ? line.moves[at - 1] : undefined
     const noteId = `study:${line.id}:note:${at - 1}`
-    const noteSpeech = before?.comment ? `${labels[at - 1]} ${before.san}. ${before.comment}` : ''
+    const noteSpeech = before?.side === 'opponent' ? moveSpeech(at - 1) : ''
     const promptId = `study:${line.id}:prompt:${at}`
-    const promptSpeech =
-      showPrompt && move?.side === 'you'
-        ? [`${labels[at]} ${move.san}.`, move.comment ?? ''].join(' ').trim()
-        : ''
-    const opponentNote = before?.side === 'opponent' ? noteSpeech : ''
-    const auto = promptSpeech
-      ? { id: promptId, text: [opponentNote, promptSpeech].filter(Boolean).join(' ') }
-      : opponentNote
-        ? { id: noteId, text: opponentNote }
-        : null
-    return { noteId, noteSpeech, promptId, promptSpeech, auto }
+    const promptSpeech = showPrompt && move?.side === 'you' ? moveSpeech(at, true) : ''
+    const takeawayId = `study:${line.id}:takeaway:${takeawayAt ?? -1}`
+    const takeawaySpeech = takeawayAt != null ? moveSpeech(takeawayAt) : ''
+    const parts: SpeechPart[] = []
+    if (takeawayAt != null && takeawaySpeech) {
+      parts.push({ at: takeawayAt, id: takeawayId, text: takeawaySpeech })
+    }
+    if (noteSpeech) parts.push({ at: at - 1, id: noteId, text: noteSpeech })
+    if (promptSpeech) parts.push({ at, id: promptId, text: promptSpeech })
+    return { noteId, noteSpeech, promptId, promptSpeech, takeawayId, takeawaySpeech, parts }
   }
 
-  const { noteId, noteSpeech, promptId, promptSpeech, auto: stepAuto } = speechAt(index, shown)
+  /** The player's move a clean Practice pass would explain on reaching step `at`. */
+  function cleanBefore(at: number): number | null {
+    let from = at - 1
+    if (line.moves[from]?.side === 'opponent') from -= 1
+    const move: StudyCourseMove | undefined = line.moves[from]
+    return move?.side === 'you' && move.comment ? from : null
+  }
+
+  const { noteId, noteSpeech, promptId, promptSpeech, takeawayId, takeawaySpeech, parts } =
+    speechAt(index, shown, takeaway)
   const reviewId = `study:${line.id}:review:${reviewAt ?? -1}`
   const reviewSpeech = reviewNote ? `${reviewNote.label}. ${reviewNote.text}` : ''
   // Castling and "your knight" read from the side the line is played for.
   const voice = { side: color }
 
-  // Auto-read: each new explanation is read once, as it appears.
-  let auto: { id: string; text: string } | null = null
-  if (phase === 'finished') {
-    if (reviewSpeech) auto = { id: reviewId, text: reviewSpeech }
-  } else if (phase === 'waiting') {
-    auto = stepAuto
-  }
-  const autoKey = auto ? `${auto.id}|${auto.text}` : ''
-  useEffect(() => {
-    if (!autoRead || !auto) return
-    void speak(auto.id, auto.text, voice)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the text
-  }, [autoRead, autoKey])
+  // The clips that belong to what is on screen now. While one of them is
+  // loading, playing or paused, the board shows only what she is naming.
+  const voiceIds = phase === 'finished' ? [reviewId] : [promptId, noteId, takeawayId]
+  const voiceKey = voiceIds.join('|')
+  const speaking =
+    speech.status !== 'idle' && speech.activeId != null && voiceIds.includes(speech.activeId)
 
-  // Look ahead: fetch what this step and the next two will read, so Play (or
+  // Auto-read: each new explanation is read once, as it appears. What it has
+  // already said on this pass is left out, so a miss reads the move to play
+  // and not the opponent's reply a second time. The clip runs under the id of
+  // the last thing it says, so that button can pause it.
+  const autoParts = phase === 'waiting' ? parts : NO_PARTS
+  const autoKey =
+    phase === 'finished'
+      ? `${reviewId}|${reviewPicked}|${reviewSpeech}`
+      : autoParts.map((part) => `${part.id}|${part.text}`).join('||')
+  // This effect stays above the one that draws the marks: starting the voice
+  // here lets that one see her loading in the same pass and draw nothing first.
+  useEffect(() => {
+    if (!autoRead) return
+    if (phase === 'finished') {
+      if (reviewAt == null || !reviewSpeech) return
+      const move = line.moves[reviewAt]
+      // Landing on the last move as the line ends: say nothing the player has
+      // just read or heard. A move they step to themselves is always read.
+      const explained =
+        autoSpoken.current.has(reviewAt) ||
+        (move?.side === 'you' && (mode === 'learn' || Boolean(missed[reviewAt])))
+      if (!reviewPicked && explained) return
+      autoSpoken.current.add(reviewAt)
+      void speak(reviewId, reviewSpeech, voice)
+      return
+    }
+    const fresh = autoParts.filter((part) => !autoSpoken.current.has(part.at))
+    if (fresh.length === 0) return
+    for (const part of fresh) autoSpoken.current.add(part.at)
+    void speak(fresh[fresh.length - 1].id, fresh.map((part) => part.text).join(' '), voice)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names what is read
+  }, [autoRead, autoKey, phase])
+
+  // The board's marks, drawn from what is on screen rather than set step by step.
+  const reviewFen = useMemo(
+    () => (reviewAt != null ? positionAfter(line, reviewAt).fen : ending.fen),
+    [ending.fen, line, reviewAt],
+  )
+  useEffect(() => {
+    // Read live, not from this render: Auto-read may have started her just above.
+    const live = getSpeechState()
+    const voiced =
+      live.status !== 'idle' && live.activeId != null && voiceIds.includes(live.activeId)
+    if (phase === 'finished') {
+      const move = voiced || reviewAt == null ? undefined : line.moves[reviewAt]
+      setTrainerArrows(authorArrows(move), reviewFen)
+      setTrainerHighlights(authorHighlights(move), reviewFen)
+      return
+    }
+    if (!asking || !step || voiced) {
+      setTrainerArrows([])
+      setTrainerHighlights([])
+      return
+    }
+    // Silent, or after she has finished: the move, and the author's marks only on request.
+    setTrainerArrows(showAllMarks ? askArrows(index) : [moveArrow(step)], step.fen)
+    setTrainerHighlights(showAllMarks ? askHighlights(index) : [], step.fen)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- voiceKey names the ids
+  }, [
+    asking,
+    boardEpoch,
+    index,
+    line,
+    phase,
+    reviewAt,
+    reviewFen,
+    setTrainerArrows,
+    setTrainerHighlights,
+    showAllMarks,
+    speech.activeId,
+    speech.status,
+    step,
+    voiceKey,
+  ])
+
+  // She has read this move's explanation to its end: now the threats and marks come up.
+  useEffect(() => {
+    if (asking && speech.lastCompletedId === promptId) setMarksAt(index)
+  }, [asking, index, promptId, speech.completedCount, speech.lastCompletedId])
+
+  // Look ahead: fetch what this step and the next ones will read, so Play (or
   // Auto-read on the next move) starts from memory instead of waiting on the
   // voice. Silent, and a clip that fails is only asked for again on Play.
   const missedHere = Boolean(missed[index])
   useEffect(() => {
     if (phase === 'finished') return
     const texts = new Set<string>()
-    for (let at = index; at < Math.min(line.moves.length, index + 3); at += 1) {
-      const ahead = speechAt(at, mode === 'learn' || (at === index && missedHere))
-      if (autoRead) {
-        if (ahead.auto) texts.add(ahead.auto.text)
-      } else {
-        if (ahead.noteSpeech) texts.add(ahead.noteSpeech)
-        if (ahead.promptSpeech) texts.add(ahead.promptSpeech)
+    if (autoRead) {
+      // One clip per asked step, as Auto-read will join it there.
+      for (let at = index; at < Math.min(line.moves.length, index + 4); at += 1) {
+        if (line.moves[at].side !== 'you') continue
+        const here = at === index
+        const ahead = speechAt(
+          at,
+          mode === 'learn' || (here && missedHere),
+          here ? takeaway : mode === 'practice' ? cleanBefore(at) : null,
+        )
+        const fresh = ahead.parts.filter((part) => !autoSpoken.current.has(part.at))
+        if (fresh.length > 0) texts.add(fresh.map((part) => part.text).join(' '))
+      }
+    } else {
+      // One clip per move, as each Play button reads it.
+      for (let at = Math.max(0, index - 1); at < Math.min(line.moves.length, index + 3); at += 1) {
+        const move = line.moves[at]
+        const prompted = move.side === 'you' && (mode === 'learn' || (at === index && missedHere))
+        const text = moveSpeech(at, prompted)
+        if (text) texts.add(text)
       }
     }
     for (const text of texts) void prefetchSpeech(text, voice)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- speechAt reads only these
-  }, [autoRead, color, index, line, missedHere, mode, phase])
+  }, [autoRead, color, index, line, missedHere, mode, phase, takeaway])
 
   function toggleAutoRead() {
     const next = !autoRead
     writeAutoRead(next)
     setAutoRead(next)
-    if (!next) stopSpeech()
+    if (next) return
+    // Cut off mid-sentence: turning it back on reads this step from the top.
+    if (getSpeechState().status !== 'idle') {
+      for (const part of autoParts) autoSpoken.current.delete(part.at)
+      if (phase === 'finished' && reviewAt != null) autoSpoken.current.delete(reviewAt)
+    }
+    stopSpeech()
   }
 
   return (
@@ -533,13 +737,21 @@ export function StudyCourseTrainer({
       <ol aria-label="Your moves in this line" className="line-trainer__dots">
         {yours.map(({ move, at }) => {
           const state =
-            at < index ? (missed[at] ? 'missed' : 'right') : at === index ? 'current' : 'todo'
+            at < skipped
+              ? 'known'
+              : at < index
+                ? missed[at]
+                  ? 'missed'
+                  : 'right'
+                : at === index
+                  ? 'current'
+                  : 'todo'
           return (
             <li
               aria-current={state === 'current' ? 'step' : undefined}
               data-state={state}
               key={`${at}:${move.uci}`}
-              title={`${labels[at]} ${move.san}`}
+              title={`${labels[at]} ${move.san}${at < skipped ? ', already learned' : ''}`}
             >
               <span>
                 {labels[at]} {at < index || shown ? move.san : '?'}
@@ -548,6 +760,17 @@ export function StudyCourseTrainer({
           )
         })}
       </ol>
+
+      {skipped > 0 && phase !== 'finished' ? (
+        <p className="muted study-trainer__skipped">
+          {labels[0]} {line.moves[0]?.san} to {labels[skipped - 1]} {line.moves[skipped - 1]?.san}{' '}
+          {skipped === 1 ? 'is' : 'are'} already learned, so the board starts where this line
+          branches.{' '}
+          <button className="line-trainer__restart" onClick={() => begin(true)} type="button">
+            Play from the start
+          </button>
+        </p>
+      ) : null}
 
       <p aria-live="polite" className="sr-only-inline">
         {feedback?.text ?? ''}
@@ -558,6 +781,16 @@ export function StudyCourseTrainer({
           {feedback.kind === 'right' ? <Check size={14} /> : <X size={14} />}
           <span>{feedback.text}</span>
         </p>
+      ) : null}
+
+      {takeawayNote && phase !== 'finished' ? (
+        <div className="study-trainer__note">
+          <MessageSquareText aria-hidden="true" size={14} />
+          <p>
+            <strong>{takeawayNote.label}</strong> {takeawayNote.text}
+          </p>
+          <SpeakButton compact id={takeawayId} side={color} text={takeawaySpeech} />
+        </div>
       ) : null}
 
       {lastNote && phase !== 'finished' ? (
@@ -591,8 +824,9 @@ export function StudyCourseTrainer({
               </ol>
               <div className="study-trainer__stepper">
                 <Button
-                  disabled={reviewAt == null || reviewAt <= 0}
-                  onClick={() => reviewMove((reviewAt ?? 0) - 1)}
+                  disabled={reviewAt != null && reviewAt <= 0}
+                  // With no move picked the board is on the end of the line: back is its last move.
+                  onClick={() => reviewMove((reviewAt ?? line.moves.length) - 1)}
                   type="button"
                   variant="ghost"
                 >
@@ -621,7 +855,11 @@ export function StudyCourseTrainer({
                       </strong>{' '}
                       <span className="muted">No comment on this move.</span>
                     </>
-                  ) : null}
+                  ) : (
+                    <span className="muted">
+                      Line complete. Select any move above to review its idea and board marks.
+                    </span>
+                  )}
                 </p>
                 {reviewNote ? (
                   <SpeakButton compact id={reviewId} side={color} text={reviewSpeech} />
@@ -633,7 +871,7 @@ export function StudyCourseTrainer({
           {submitError ? (
             <p className="study-trainer__error">The result could not be saved this time.</p>
           ) : null}
-          {yours.length > 0 ? (
+          {asked.length > 0 ? (
             <div className="result-hero">
               <Medal
                 earned={total > 0 && recalled === total}
@@ -643,7 +881,7 @@ export function StudyCourseTrainer({
                 size={56}
               />
               <ol aria-label="Your moves" className="result-rank">
-                {yours.map(({ move, at }, order) => {
+                {asked.map(({ move, at }, order) => {
                   const ok = !missed[at] && played[at] === move.uci
                   return (
                     <li data-shade={order % 2 ? 'dark' : 'light'} key={`${at}:${move.uci}`}>
@@ -706,9 +944,26 @@ export function StudyCourseTrainer({
             {shown ? <SpeakButton compact id={promptId} side={color} text={promptSpeech} /> : null}
           </p>
           {shown ? (
-            step.comment ? (
-              <p className="study-trainer__why">{step.comment}</p>
-            ) : null
+            <>
+              {step.comment ? <p className="study-trainer__why">{step.comment}</p> : null}
+              {hasExtraMarks ? (
+                <button
+                  aria-pressed={showAllMarks}
+                  className="study-trainer__marks"
+                  disabled={speaking}
+                  onClick={() => setMarksAt(showAllMarks ? null : index)}
+                  title={
+                    speaking
+                      ? 'Shown when the voice has finished'
+                      : "Draw the author's arrows and marked squares"
+                  }
+                  type="button"
+                >
+                  <Crosshair aria-hidden="true" size={13} />
+                  Show threats &amp; marks
+                </button>
+              ) : null}
+            </>
           ) : (
             <div className="line-trainer__help">
               <HintControl hints={{ ...hints, ask: takeHint }} />
@@ -728,9 +983,9 @@ export function StudyCourseTrainer({
         <ExploreButton />
       </div>
       <p className="muted line-trainer__count">
-        {done.toLocaleString()} / {yours.length.toLocaleString()} moves
+        {done.toLocaleString()} / {asked.length.toLocaleString()} moves
         {phase !== 'finished' ? (
-          <button className="line-trainer__restart" onClick={begin} type="button">
+          <button className="line-trainer__restart" onClick={() => begin()} type="button">
             <RotateCcw aria-hidden="true" size={12} /> Restart
           </button>
         ) : null}

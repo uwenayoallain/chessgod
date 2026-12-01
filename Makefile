@@ -1,4 +1,4 @@
-.PHONY: help run up tunnel tunnel-down tunnel-logs down logs build test db-backup db-restore db-backup-schedule db-backup-unschedule offline-page backend-test frontend-test frontend-check frontend-format frontend-build theory-sync clock-backfill ranking-eval system-audit triage-measure crawl engine-test repertoire-engine smoke
+.PHONY: help run up tunnel tunnel-down tunnel-logs down logs build test db-backup db-restore db-backup-schedule db-backup-unschedule offline-page backend-test frontend-test frontend-check frontend-format frontend-build theory-sync clock-backfill ranking-eval system-audit course-audit triage-measure crawl engine-test repertoire-engine smoke
 
 help:
 	@printf "ChessGod commands:\n"
@@ -27,6 +27,7 @@ help:
 	@printf "  make ranking-eval USERNAME=name    Score the drill ranking on time-ordered holdout games\n"
 	@printf "  make smoke USERNAME=name           Hit every workspace endpoint on the running stack\n"
 	@printf "  make system-audit USERNAME=name    Audit stored evidence and training latency without changing data\n"
+	@printf "  make course-audit                  Audit all built-in courses and playbooks with Stockfish 19 + board checks\n"
 	@printf "  make triage-measure SAMPLE=path.json  Measure whether a shallow search predicts a deep one\n"
 	@printf "  make crawl USERNAME=name           Background-analyse the library, yielding whenever the machine is busy\n"
 	@printf "  make outcome-backfill USERNAME=name  Record checkmate/stalemate facts from imported final boards\n"
@@ -142,6 +143,9 @@ smoke:
 system-audit:
 	test -n "$(USERNAME)" -a "$(origin USERNAME)" != environment || (printf "USERNAME is required (make $@ USERNAME=name)\n" && exit 2)
 	cd backend && .venv/bin/python ../scripts/audit_system.py "$(USERNAME)"
+
+course-audit:
+	backend/.venv/bin/python scripts/audit_courses.py --depth "$(or $(DEPTH),15)" --workers "$(or $(WORKERS),4)" --threshold "$(or $(THRESHOLD),85)"
 
 # Offline measurement only. This drives the same Stockfish 19 build the browser
 # runs, from Node, so an experiment measures the engine whose numbers actually

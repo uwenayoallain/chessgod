@@ -1,17 +1,20 @@
+from collections import Counter
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.analysis import AnalysisResult
 from app.models.base import Base
 from app.models.game import Game
 from app.models.game_position import GamePosition
-from app.models.position import Position
+from app.models.position import Position, compute_position_material
 from app.models.position_outcome import PositionOutcome
 from app.schemas.improvement import PhaseLossOut
 from app.services import points_lost
 from app.services.points_lost import (
+    StudyOpeningFixes,
     build_points_lost,
     expected_score,
     loss_kind,
@@ -31,6 +34,9 @@ MIDDLE_AFTER = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPPQPPP/RNB1KB1R b KQkq -"
 # One rook: an endgame.
 ENDING = "8/5k2/8/8/8/8/5K2/7R w - -"
 ENDING_AFTER = "8/5k2/8/8/8/8/6K1/7R b - -"
+THIRTEEN_POINTS = "3r2k1/8/8/8/8/8/8/R3K1B1 w - -"
+FOURTEEN_POINTS = "3r2k1/8/8/8/8/8/8/Q3K3 w - -"
+PAWNS_ONLY = "4k3/4p3/8/8/8/8/4P3/4K3 w - -"
 
 
 class Library:
@@ -76,7 +82,7 @@ class Library:
                 move_uci=move_uci, move_san=move_san,
             ))
 
-    async def measure(self, username: str = "tester", **kwargs):
+    async def measure(self, username: str = "tester", *, verify_null_fallback: bool = False, **kwargs):
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
@@ -94,10 +100,12 @@ class Library:
                 for position_id, (cp, best_uci, best_san, depth) in self.evals.items()
             )
             await session.commit()
-            result = await build_points_lost(
-                session, username=username, color="both", time_class="rapid_blitz",
-                min_user_rating=1000, **kwargs,
-            )
+            scope = dict(username=username, color="both", time_class="rapid_blitz", min_user_rating=1000)
+            result = await build_points_lost(session, **scope, **kwargs)
+            if verify_null_fallback:
+                await session.execute(update(Position).values(non_pawn_material=None))
+                fallback = await build_points_lost(session, **scope)
+                assert fallback.model_dump_json() == result.model_dump_json()
         await engine.dispose()
         return result
 
@@ -142,6 +150,76 @@ async def test_a_losing_move_played_only_twice_is_not_a_fix() -> None:
 
 
 @pytest.mark.asyncio
+async def test_study_fixes_group_shared_positions_by_opening_and_keep_the_default_report() -> None:
+    def study_library() -> Library:
+        library = _opening_library()
+        library.position(AFTER_BC4, -50, "g8f6", "Nf6")
+        library.games[0].opening_name = "Italian Game"
+        library.games[1].opening_name = "Italian Game"
+        library.games[2].opening_name = "Ruy Lopez"
+        return library
+
+    study_fixes = StudyOpeningFixes({
+        ("white", "Italian Game"): "italian",
+        ("white", "Ruy Lopez"): "ruy_lopez",
+        ("white", "Test Opening"): "test",
+    })
+
+    result = await study_library().measure(study_opening_fixes=study_fixes)
+
+    assert result == await study_library().measure()
+    [report_fix] = result.opening_fixes
+    assert (report_fix.opening_name, report_fix.occurrences) == ("Italian Game", 3)
+    assert [
+        (fix.opening_name, fix.played_san, fix.occurrences, fix.average_loss_cp)
+        for fix in study_fixes.rows
+    ] == [("Italian Game", "Qh5", 2, 180), ("Test Opening", "Bc4", 2, 80)]
+
+
+def test_study_fix_budget_prioritizes_one_example_per_opening(monkeypatch) -> None:
+    groups = {("white", "Italian Game"): "italian", ("white", "Ruy Lopez"): "ruy_lopez"}
+    moves = [
+        ((1, "d1h5", "white", "Italian Game"), 1.0),
+        ((2, "d1f3", "white", "Italian Game"), 0.75),
+        ((3, "d1e2", "white", "Ruy Lopez"), 0.5),
+    ]
+    fixes = {
+        key: points_lost._Fix(occurrences=2, loss_cp=200, lost=impact, best=Counter({("g1f3", "Nf3"): 2}))
+        for key, impact in moves
+    }
+    monkeypatch.setattr(points_lost, "STUDY_FIX_LIMIT", 2)
+
+    assert [key for key, _ in points_lost._choose_study_fixes(fixes, groups)] == [moves[0][0], moves[2][0]]
+
+
+@pytest.mark.asyncio
+async def test_position_material_is_persisted_on_insert() -> None:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(Position.__table__.create)
+        async with async_sessionmaker(engine)() as session:
+            session.add_all(Position(fen=fen) for fen in (START, THIRTEEN_POINTS, FOURTEEN_POINTS, PAWNS_ONLY))
+            await session.flush()
+            stored = dict((await session.execute(select(Position.fen, Position.non_pawn_material))).all())
+            assert stored == {START: 62, THIRTEEN_POINTS: 13, FOURTEEN_POINTS: 14, PAWNS_ONLY: 0}
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.parametrize(("fen", "material", "phase"), [
+    (START, 62, "middlegame"),
+    (THIRTEEN_POINTS, 13, "endgame"),
+    (FOURTEEN_POINTS, 14, "middlegame"),
+    (PAWNS_ONLY, 0, "endgame"),
+])
+def test_position_material_preserves_the_phase_boundary(fen, material, phase) -> None:
+    assert compute_position_material(fen) == material
+    assert points_lost._phase(20, material) == "opening"
+    assert points_lost._phase(21, material) == phase
+
+
+@pytest.mark.asyncio
 async def test_phases_are_split_by_ply_then_material() -> None:
     library = _opening_library()
     library.position(MIDDLE, 0, "d2d4", "d4")
@@ -151,7 +229,7 @@ async def test_phases_are_split_by_ply_then_material() -> None:
     library.game([(20, MIDDLE, "b8c6", "Nc6"), (21, MIDDLE_AFTER, "d1e2", "Qe2")])
     library.game([(40, ENDING, "g8f7", "Kf7"), (41, ENDING_AFTER, "f2g2", "Kg2")])
 
-    result = await library.measure()
+    result = await library.measure(verify_null_fallback=True)
 
     by_phase = {phase.phase: phase for phase in result.phases}
     assert by_phase["opening"].analyzed_decisions == 6 * 2
@@ -174,6 +252,19 @@ async def test_searches_too_far_apart_are_not_measured() -> None:
     result = await library.measure()
     assert result.opening_fixes == []
     assert result.analyzed_decisions == 6 * 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_games", [False, True])
+async def test_totals_survive_when_no_decisions_can_be_scored(has_games: bool) -> None:
+    library = _opening_library() if has_games else Library()
+    library.evals.clear()
+
+    result = await library.measure()
+
+    assert result.total_decisions == (12 if has_games else 0)
+    assert result.analyzed_decisions == 0
+    assert result.opening_fixes == []
 
 
 @pytest.mark.asyncio

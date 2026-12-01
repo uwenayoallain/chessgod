@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import chess
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.models.analysis import AnalysisResult
 from app.models.base import Base
 from app.models.game import Game
-from app.services.study_advisor import _match_opening_playbook, build_study_guide
-from app.services.study_courses import BUILTIN_COURSE_PRESETS
+from app.models.game_position import GamePosition
+from app.models.position import Position
+from app.services.study_advisor import _match_opening_playbook, build_study_guide, serialize_playbook
+from app.services.study_courses import BUILTIN_COURSE_PRESETS, parse_pgn_chapters
 from app.services.study_curriculum import PLAYBOOKS
 
 
@@ -61,12 +64,91 @@ def test_all_playbooks_reference_their_matching_course_presets() -> None:
         "london_white": "london_aggressive_white",
         "sicilian_white": "anti_sicilian_caro_white",
         "caro_kann_white": "anti_sicilian_caro_white",
-        "french_white": "anti_sicilian_caro_white",
+        "french_white": "french_pirc_white",
         "scandinavian_white": "anti_sicilian_caro_white",
-        "pirc_modern_white": "anti_sicilian_caro_white",
-        "ruy_lopez_e4_e5": "italian_giuoco_white",
+        "pirc_modern_white": "french_pirc_white",
+        "ruy_lopez_e4_e5": "ruy_lopez_black",
+        "philidor_and_e4_sidelines_white": "philidor_petrov_white",
+        "bishops_and_e5_sidelines_black": "bishops_e5_sidelines_black",
+        "reti_fianchetto_white": "philidor_petrov_white",
     }
     assert all(preset_id is None or preset_id in BUILTIN_COURSE_PRESETS for preset_id in actual.values())
+
+
+# The chapters of the linked course that teach each playbook, and a word every
+# one of those chapter titles carries, so "Start learning" lands on the right
+# opening rather than on chapter 1 of a shared course.
+EXPECTED_COURSE_CHAPTERS = {
+    "quiet_moves_planning": ((1, 2, 3), ("Carlsbad", "Prophylaxis", "Outpost")),
+    "blunder_prevention": ((4,), ("Blunder-Check",)),
+    "tactical_punishment": ((4,), ("Loose Pieces",)),
+    "defensive_resilience": ((1,), ("Active Defense",)),
+    "endgame_technique": ((2, 3), ("Rook Endgame", "King Activity")),
+    "session_discipline": ((), ()),
+    "italian_white": ((), ()),
+    "italian_black": ((3,), ("Italian",)),
+    "scotch_black": ((1,), ("Scotch",)),
+    "kings_gambit_black": ((2,), ("King's Gambit",)),
+    "qgd_vs_d4_black": ((), ()),
+    "london_white": ((), ()),
+    "sicilian_white": ((1, 2), ("Rossolimo", "Closed Sicilian")),
+    "caro_kann_white": ((3,), ("Caro-Kann",)),
+    "french_white": ((1, 2), ("French", "French")),
+    "scandinavian_white": ((4,), ("Scandinavian",)),
+    "pirc_modern_white": ((3,), ("150 Attack",)),
+    "ruy_lopez_e4_e5": ((), ()),
+    "philidor_and_e4_sidelines_white": ((1, 2), ("Philidor", "Petrov")),
+    "bishops_and_e5_sidelines_black": ((), ()),
+    "reti_fianchetto_white": ((3,), ("Reti",)),
+}
+
+
+def test_every_playbook_targets_the_chapters_that_teach_it() -> None:
+    assert {playbook.id for playbook in PLAYBOOKS} == set(EXPECTED_COURSE_CHAPTERS)
+    for playbook in PLAYBOOKS:
+        chapters, keywords = EXPECTED_COURSE_CHAPTERS[playbook.id]
+        assert playbook.course_chapters == chapters, playbook.id
+        if playbook.course_preset_id is None:
+            assert playbook.course_chapters == ()
+            continue
+        preset = BUILTIN_COURSE_PRESETS[playbook.course_preset_id]
+        titles = [chapter["title"] for chapter in parse_pgn_chapters(preset["pgn"], preset["color"])]
+        assert len(set(playbook.course_chapters)) == len(playbook.course_chapters), playbook.id
+        assert list(playbook.course_chapters) == sorted(playbook.course_chapters), playbook.id
+        assert all(1 <= position <= len(titles) for position in playbook.course_chapters), playbook.id
+        for position, keyword in zip(playbook.course_chapters, keywords, strict=True):
+            assert keyword in titles[position - 1], (playbook.id, position, titles[position - 1])
+
+
+def test_opening_playbooks_link_a_course_of_their_own_colour() -> None:
+    for playbook in PLAYBOOKS:
+        if playbook.category != "opening" or playbook.color not in ("white", "black"):
+            continue
+        assert playbook.course_preset_id is not None, playbook.id
+        assert BUILTIN_COURSE_PRESETS[playbook.course_preset_id]["color"] == playbook.color, playbook.id
+
+
+def test_ruy_lopez_playbook_teaches_the_black_ruy_lopez_course() -> None:
+    playbook = next(item for item in PLAYBOOKS if item.id == "ruy_lopez_e4_e5")
+    assert (playbook.course_preset_id, playbook.course_chapters) == ("ruy_lopez_black", ())
+    preset = BUILTIN_COURSE_PRESETS["ruy_lopez_black"]
+    assert preset["color"] == "black"
+    for chapter in parse_pgn_chapters(preset["pgn"], preset["color"]):
+        main = chapter["lines"][0]["moves"]
+        assert [move["san"] for move in main[:5]] == ["e4", "e5", "Nf3", "Nc6", "Bb5"]
+
+
+def test_serialize_playbook_returns_json_lists() -> None:
+    for playbook in PLAYBOOKS:
+        data = serialize_playbook(playbook)
+        assert data["course_chapters"] == list(playbook.course_chapters)
+        assert isinstance(data["course_chapters"], list)
+        # A bare string in a tuple field would serialize as a list of single characters.
+        for key in ("core_ideas", "white_plans", "black_plans", "key_breaks", "piece_guide", "checklist", "common_traps"):
+            assert isinstance(data[key], list)
+            assert all(isinstance(item, str) and len(item) > 1 for item in data[key]), (playbook.id, key)
+    sicilian = serialize_playbook(next(item for item in PLAYBOOKS if item.id == "sicilian_white"))
+    assert sicilian["course_chapters"] == [1, 2]
 
 
 def test_match_opening_playbook_distinguishes_color_and_structure() -> None:
@@ -106,9 +188,9 @@ async def test_build_study_guide_surfaces_real_opening_leaks(db_session) -> None
                 played_at=now,
             )
         )
-    # 12 White Italian games: 9 wins, 3 losses -> 25% loss rate (not a leak)
-    for i in range(12):
-        res = "win" if i < 9 else "loss"
+    # Five White Italian games meet the cutoff even with a winning record.
+    for i in range(5):
+        res = "win" if i < 4 else "draw"
         games.append(
             Game(
                 chesscom_game_url=f"https://chess.com/game/italian-{i}",
@@ -116,7 +198,7 @@ async def test_build_study_guide_surfaces_real_opening_leaks(db_session) -> None
                 white_username="tester",
                 black_username=f"opp2-{i}",
                 user_color="white",
-                result="1-0" if res == "win" else "0-1",
+                result="1-0" if res == "win" else "1/2-1/2",
                 user_result=res,
                 time_class="rapid",
                 white_rating=1720,
@@ -141,12 +223,97 @@ async def test_build_study_guide_surfaces_real_opening_leaks(db_session) -> None
     assert "scotch_black" in rec_ids
     scotch = next(item["playbook"] for item in guide["recommended"] if item["playbook_id"] == "scotch_black")
     assert scotch["course_preset_id"] == "scotch_kings_gambit_black"
-    assert "italian_white" not in rec_ids  # Winning 75%, low volume -> not flagged as leak
+    assert "italian_white" in rec_ids
+    assert [item["playbook_id"] for item in guide["your_openings"]] == ["scotch_black", "italian_white"]
+    assert [
+        tuple(item[field] for field in ("games", "wins", "draws", "losses", "color"))
+        for item in guide["your_openings"]
+    ] == [(12, 2, 0, 10, "black"), (5, 4, 1, 0, "white")]
     assert guide["player_snapshot"]["latest_rating"] in (1700, 1720)
     assert len(guide["catalog"]) == len(PLAYBOOKS)
     assert {item["id"]: item["course_preset_id"] for item in guide["catalog"]} == {
         playbook.id: playbook.course_preset_id for playbook in PLAYBOOKS
     }
+    assert {item["id"]: item["course_chapters"] for item in guide["catalog"]} == {
+        playbook.id: list(playbook.course_chapters) for playbook in PLAYBOOKS
+    }
+
+
+@pytest.mark.asyncio
+async def test_study_guide_keeps_the_repertoire_and_groups_fixes_by_real_opening(db_session) -> None:
+    now = datetime.now(UTC)
+    openings = [
+        ("white", "C50", "Italian Game"),
+        ("white", "C60", "Ruy Lopez"),
+        ("white", "B10", "Caro Kann Defense"),
+        ("white", "C00", "French Defense"),
+        ("white", "D02", "London System"),
+        ("white", "B20", "Sicilian Defense"),
+        ("white", "B01", "Scandinavian Defense"),
+        ("white", "B07", "Pirc Defense"),
+        ("black", "C50", "Italian Game"),
+        ("black", "C45", "Scotch Game"),
+        ("black", "D37", "Queen's Gambit Declined"),
+        ("black", "C30", "King's Gambit"),
+    ]
+    games = []
+    for opening_index, (color, eco, name) in enumerate(openings):
+        for i in range(5):
+            games.append(Game(
+                username="repertoire",
+                chesscom_game_url=f"https://chess.com/game/repertoire-{opening_index}-{i}",
+                white_username="repertoire" if color == "white" else "opponent",
+                black_username="repertoire" if color == "black" else "opponent",
+                user_color=color,
+                result="1-0" if color == "white" else "0-1",
+                user_result="win",
+                time_class="rapid",
+                white_rating=1500,
+                black_rating=1500,
+                pgn="1. e4 *",
+                eco=eco,
+                opening_name=name,
+                played_at=now - timedelta(days=366) if opening_index == 7 and i == 4 else now,
+            ))
+    db_session.add_all(games)
+
+    board = chess.Board()
+    board.push_san("e4")
+    board.push_san("e5")
+    parent = Position(fen=" ".join(board.fen().split()[:4]))
+    board.push_san("Nf3")
+    child = Position(fen=" ".join(board.fen().split()[:4]))
+    db_session.add_all([parent, child])
+    await db_session.flush()
+    db_session.add_all([
+        AnalysisResult(position_id=parent.id, depth=22, eval_cp=20, best_move_uci="f1c4", best_move_san="Bc4"),
+        AnalysisResult(position_id=child.id, depth=22, eval_cp=-60, best_move_uci="b8c6", best_move_san="Nc6"),
+    ])
+    for game in [*games[:2], *games[5:7]]:
+        db_session.add_all([
+            GamePosition(game_id=game.id, position_id=parent.id, ply=2, move_uci="e7e5", move_san="e5"),
+            GamePosition(game_id=game.id, position_id=child.id, ply=3, move_uci="g1f3", move_san="Nf3"),
+        ])
+    await db_session.commit()
+
+    guide = await build_study_guide(db_session, username="repertoire")
+
+    by_id = {item["playbook_id"]: item for item in guide["your_openings"]}
+    assert set(by_id) == {
+        _match_opening_playbook(color, eco, name).id
+        for index, (color, eco, name) in enumerate(openings)
+        if index != 7
+    }
+    assert len(by_id) == 11
+    assert len(guide["recommended"]) == 10
+    for playbook_id, name in (("italian_white", "Italian Game"), ("ruy_lopez_e4_e5", "Ruy Lopez")):
+        [fix] = by_id[playbook_id]["concrete_fixes"]
+        assert fix["opening_name"] == name
+        assert fix["occurrences"] == 2
+        assert fix["average_loss_cp"] == 80
+        assert fix["last_move_uci"] == "e7e5"
+        assert fix["best_uci"] == "f1c4"
+    assert by_id["italian_black"]["concrete_fixes"] == []
 
 
 @pytest.mark.asyncio

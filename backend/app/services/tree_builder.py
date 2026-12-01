@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.models.game_position import GamePosition
 from app.models.game import Game
 from app.models.game_tree_source import GameTreeSource
-from app.models.position import Position
+from app.models.position import Position, compute_position_material
 from app.models.position_move import PositionMove
 from app.services.pgn_parser import ParsedGame
 from app.services.position_outcomes import store_position_outcomes
@@ -53,6 +53,7 @@ async def update_tree_from_game(
             [
                 {
                     "fen": fen,
+                    "non_pawn_material": compute_position_material(fen),
                     "total_games": increment,
                     "white_wins": white_inc,
                     "draws": draw_inc,

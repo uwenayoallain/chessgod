@@ -9,12 +9,13 @@ free modern resources that address their biggest rating leaks.
 from __future__ import annotations
 
 import asyncio
+from collections import defaultdict
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Integer, Text, bindparam, text
+from sqlalchemy import DateTime, Integer, Text, bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database import _async_engine_for
@@ -22,12 +23,22 @@ from app.models.identity import Username
 from app.schemas.improvement import PointsLostOut
 from app.services.cache import get_shared_cache
 from app.services.habits import build_habits
-from app.services.points_lost import build_points_lost
+from app.services.points_lost import STUDY_FIXES_PER_OPENING, StudyOpeningFixes, build_points_lost
 from app.services.study_curriculum import PLAYBOOK_BY_ID, PLAYBOOKS, MasterPlaybook
 from app.services.swr import _publish
 
 OPENING_LOOKBACK_DAYS = 365
-MIN_OPENING_GAMES = 10
+MIN_PLAYED_OPENING_GAMES = 5
+_STUDY_FIXES_KEY = "study_opening_fixes"
+
+
+@dataclass
+class _OpeningStats:
+    games: int = 0
+    wins: int = 0
+    draws: int = 0
+    losses: int = 0
+    colors: set[str] = field(default_factory=set)
 
 _OPENING_STATS_SQL = """
 SELECT g.user_color,
@@ -73,6 +84,9 @@ async def _fresh_or_build(
     last_key: str,
     compute: Callable[[], Awaitable[Any]],
     fresh_ttl: float,
+    *,
+    fresh_key: str | None = None,
+    required_key: str | None = None,
 ) -> Any:
     """Reuse a fresh shared-cache entry, else build it and publish it for its own page.
 
@@ -83,9 +97,10 @@ async def _fresh_or_build(
     """
     cache = get_shared_cache()
     last_key = last_key.lower()
-    fresh_key = await cache.versioned_key(fresh_base)
+    if fresh_key is None:
+        fresh_key = await cache.versioned_key(fresh_base)
     cached = await cache.get_json(fresh_key)
-    if cached is not None:
+    if cached is not None and (required_key is None or required_key in cached):
         return cached
     last_generation = await cache.versioned_key(last_key)
     value = await compute()
@@ -110,6 +125,7 @@ def serialize_playbook(playbook: MasterPlaybook) -> dict[str, Any]:
         "opening_keywords",
         "books",
         "courses",
+        "course_chapters",
     ):
         data[key] = list(data[key])
     return data
@@ -142,6 +158,34 @@ def _format_pct(value: float) -> str:
     return f"{round(value * 100, 1):.1f}%"
 
 
+def _played_openings(
+    rows: list[Any],
+) -> tuple[dict[str, _OpeningStats], dict[tuple[str, str], str]]:
+    stats: defaultdict[str, _OpeningStats] = defaultdict(_OpeningStats)
+    named_matches: defaultdict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in rows:
+        color, name = row["user_color"], row["opening_name"]
+        playbook = _match_opening_playbook(color, row["eco"], name)
+        if playbook is None:
+            continue
+        opening = stats[playbook.id]
+        opening.games += row["games"]
+        opening.wins += row["wins"]
+        opening.draws += row["draws"]
+        opening.losses += row["losses"]
+        opening.colors.add(color)
+        named_matches[color, name].add(playbook.id)
+
+    played = {key: value for key, value in stats.items() if value.games >= MIN_PLAYED_OPENING_GAMES}
+    groups = {}
+    for name, matches in named_matches.items():
+        if len(matches) == 1:
+            playbook_id = next(iter(matches))
+            if playbook_id in played:
+                groups[name] = playbook_id
+    return played, groups
+
+
 async def build_study_guide(
     session: AsyncSession,
     *,
@@ -156,6 +200,7 @@ async def build_study_guide(
         bindparam("username", type_=Username),
         bindparam("time_class", type_=Text()),
         bindparam("min_user_rating", type_=Integer()),
+        bindparam("since", type_=DateTime(timezone=True)),
     )
     rating_stmt = text(_LATEST_RATING_SQL).bindparams(
         bindparam("username", type_=Username),
@@ -179,21 +224,25 @@ async def build_study_guide(
         ).mappings().first()
         return list(rows), latest
 
-    async def points_payload(db: AsyncSession) -> dict:
+    async def points_payload(db: AsyncSession, groups: dict[tuple[str, str], str]) -> dict:
+        study_fixes = StudyOpeningFixes(groups=groups)
         result = await build_points_lost(
             db,
             username=username,
             color="both",
             time_class=time_class,
             min_user_rating=min_user_rating,
+            study_opening_fixes=study_fixes,
         )
-        return result.model_dump(mode="json")
+        payload = result.model_dump(mode="json")
+        payload[_STUDY_FIXES_KEY] = [fix.model_dump(mode="json") for fix in study_fixes.rows]
+        return payload
 
     async def habits_payload(db: AsyncSession) -> dict:
         return await build_habits(db, username=username, min_user_rating=min_user_rating)
 
-    # The same cache entries the Where-your-points-go and Habits pages fill, so
-    # whichever page is opened first pays for the build and the other reuses it.
+    # A guide build also fills the Where-your-points-go and Habits caches.
+    # Points reports built by their own endpoint lack the guide's grouped fixes.
     points_suffix = f"{username}:v2:both:{time_class}:{min_user_rating}"
     habits_suffix = f"{username}:{min_user_rating}"
     points_base = f"improvement:losses:{points_suffix}"
@@ -201,31 +250,35 @@ async def build_study_guide(
     habits_base = f"improvement:habits:{habits_suffix}"
     habits_last = f"training:habitslast:{habits_suffix}"
 
+    async def opening_evidence(db: AsyncSession):
+        fresh_key = await get_shared_cache().versioned_key(points_base)
+        rows, latest = await openings(db)
+        played, groups = _played_openings(rows)
+        points = await _fresh_or_build(
+            points_base, points_last, lambda: points_payload(db, groups), _POINTS_FRESH_SECONDS,
+            fresh_key=fresh_key,
+            required_key=_STUDY_FIXES_KEY,
+        )
+        return played, groups, latest, points
+
     engine = _async_engine_for(session)
     if engine is not None and engine.dialect.name == "postgresql":
-        # Each build reads on its own pooled connection: the three are
-        # independent, and together they were ~2s run one after another.
+        # Habits can build concurrently on its own pooled connection.
         factory = async_sessionmaker(engine, expire_on_commit=False)
 
         async def on_own_session(build: Callable[[AsyncSession], Awaitable[Any]]) -> Any:
             async with factory() as db:
                 return await build(db)
 
-        (opening_rows, latest_row), points_data, habits_data = await asyncio.gather(
-            on_own_session(openings),
-            _fresh_or_build(
-                points_base, points_last, lambda: on_own_session(points_payload), _POINTS_FRESH_SECONDS,
-            ),
+        (bucket_stats, playbooks_by_opening, latest_row, points_data), habits_data = await asyncio.gather(
+            on_own_session(opening_evidence),
             _fresh_or_build(
                 habits_base, habits_last, lambda: on_own_session(habits_payload), _HABITS_FRESH_SECONDS,
             ),
         )
     else:
         # A session bound to one connection (SQLite in tests) keeps its reads sequential.
-        opening_rows, latest_row = await openings(session)
-        points_data = await _fresh_or_build(
-            points_base, points_last, lambda: points_payload(session), _POINTS_FRESH_SECONDS,
-        )
+        bucket_stats, playbooks_by_opening, latest_row, points_data = await opening_evidence(session)
         habits_data = await _fresh_or_build(
             habits_base, habits_last, lambda: habits_payload(session), _HABITS_FRESH_SECONDS,
         )
@@ -235,7 +288,8 @@ async def build_study_guide(
     kinds_by_key = {k.key: k for k in points.kinds}
     habits_by_key = {h["key"]: h for h in habits_data.get("habits", [])}
 
-    recommendations: list[dict[str, Any]] = []
+    mastery_skills: list[dict[str, Any]] = []
+    your_openings: list[dict[str, Any]] = []
 
     def add_recommendation(
         *,
@@ -248,24 +302,34 @@ async def build_study_guide(
         target_value: str,
         trend: str = "steady",
         concrete_fixes: list[dict[str, Any]] | None = None,
+        opening_stats: _OpeningStats | None = None,
     ) -> None:
         playbook = PLAYBOOK_BY_ID.get(playbook_id)
         if not playbook:
             return
-        recommendations.append(
-            {
-                "playbook_id": playbook.id,
-                "priority_score": round(priority_score, 2),
-                "reason": reason,
-                "evidence": evidence,
-                "metric_label": metric_label,
-                "current_value": current_value,
-                "target_value": target_value,
-                "trend": trend,
-                "concrete_fixes": concrete_fixes or [],
-                "playbook": serialize_playbook(playbook),
-            }
-        )
+        item = {
+            "playbook_id": playbook.id,
+            "priority_score": round(priority_score, 2),
+            "reason": reason,
+            "evidence": evidence,
+            "metric_label": metric_label,
+            "current_value": current_value,
+            "target_value": target_value,
+            "trend": trend,
+            "concrete_fixes": concrete_fixes or [],
+            "playbook": serialize_playbook(playbook),
+        }
+        if opening_stats is None:
+            mastery_skills.append(item)
+        else:
+            item.update(
+                games=opening_stats.games,
+                wins=opening_stats.wins,
+                draws=opening_stats.draws,
+                losses=opening_stats.losses,
+                color="both" if len(opening_stats.colors) > 1 else next(iter(opening_stats.colors)),
+            )
+            your_openings.append(item)
 
     # 1. Core Skill Recommendations from Where-Points-Go + Habits
     quiet = kinds_by_key.get("quiet")
@@ -386,11 +450,15 @@ async def build_study_guide(
         )
 
     endgame = phases_by_key.get("endgame")
-    if endgame and endgame.share_of_loss >= 0.14:
+    if endgame and endgame.share_of_loss >= 0.10:
+        significant_loss = endgame.share_of_loss >= 0.14
         add_recommendation(
             playbook_id="endgame_technique",
-            priority_score=65.0 + endgame.share_of_loss * 80.0,
-            reason="Endgame conversion is costing significant points",
+            priority_score=(65.0 if significant_loss else 40.0) + endgame.share_of_loss * 80.0,
+            reason=(
+                "Endgame conversion is costing significant points"
+                if significant_loss else "Build endgame technique after your higher-priority study"
+            ),
             evidence=(
                 f"Endgames account for {_format_pct(endgame.share_of_loss)} of your total loss "
                 f"across {endgame.analyzed_decisions:,} decisions."
@@ -419,89 +487,39 @@ async def build_study_guide(
             trend="steady",
         )
 
-    # 2. Opening Playbook Recommendations dynamically matched from actual games + opening_fixes
-    bucket_stats: dict[str, dict[str, Any]] = {}
-    for row in opening_rows:
-        user_color = str(row["user_color"])
-        eco = str(row["eco"])
-        opening_name = str(row["opening_name"])
-        playbook = _match_opening_playbook(user_color, eco, opening_name)
-        if not playbook:
-            continue
-        entry = bucket_stats.setdefault(
-            playbook.id,
-            {"games": 0, "wins": 0, "draws": 0, "losses": 0, "samples": []},
-        )
-        games = int(row["games"] or 0)
-        wins = int(row["wins"] or 0)
-        draws = int(row["draws"] or 0)
-        losses = int(row["losses"] or 0)
-        entry["games"] += games
-        entry["wins"] += wins
-        entry["draws"] += draws
-        entry["losses"] += losses
-        if games >= 5:
-            entry["samples"].append(
-                {
-                    "eco": eco,
-                    "opening_name": opening_name,
-                    "games": games,
-                    "loss_rate": losses / games if games else 0.0,
-                }
-            )
-
-    # Map concrete opening_fixes from where-points-go into matching opening playbooks
-    fixes_by_playbook: dict[str, list[dict[str, Any]]] = {}
-    for fix in points.opening_fixes:
-        pb = _match_opening_playbook(fix.side_to_move, "", fix.opening_name or "")
-        if not pb:
-            continue
-        fixes_by_playbook.setdefault(pb.id, []).append(
-            {
-                "fen": fix.fen,
-                "last_move_uci": fix.last_move_uci,
-                "opening_name": fix.opening_name,
-                "played_san": fix.played_san,
-                "best_san": fix.best_san,
-                "occurrences": fix.occurrences,
-                "average_loss_cp": fix.average_loss_cp,
-            }
-        )
+    fixes_by_playbook: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    for fix in points_data[_STUDY_FIXES_KEY]:
+        playbook_id = playbooks_by_opening.get((fix["side_to_move"], fix["opening_name"] or ""))
+        if playbook_id is not None:
+            fixes = fixes_by_playbook[playbook_id]
+            if len(fixes) < STUDY_FIXES_PER_OPENING:
+                fixes.append(fix)
 
     for pb_id, stats in bucket_stats.items():
-        games = stats["games"]
-        fixes = fixes_by_playbook.get(pb_id, [])
-        if games < MIN_OPENING_GAMES and not fixes:
-            continue
-        score_rate = (stats["wins"] + 0.5 * stats["draws"]) / games if games else 0.0
-        loss_rate = stats["losses"] / games if games else 0.0
-        win_rate = stats["wins"] / games if games else 0.0
-        # Recommend if the opening is leaking (loss_rate >= 45% or score_rate < 50%)
-        # OR has a repeated concrete opening fix OR is a top-volume weapon (>= 60 games).
+        fixes = fixes_by_playbook[pb_id]
+        score_rate = (stats.wins + 0.5 * stats.draws) / stats.games
+        loss_rate = stats.losses / stats.games
+        win_rate = stats.wins / stats.games
         is_leaking = loss_rate >= 0.45 or score_rate < 0.50
-        is_high_volume = games >= 60
-        if not (is_leaking or fixes or is_high_volume):
-            continue
 
-        # Weight by both severity (loss_rate above 40%) and volume (games) + concrete fixes.
         leak_weight = max(0.0, (loss_rate - 0.38) * 140.0)
-        volume_weight = min(22.0, games * 0.25)
+        volume_weight = min(22.0, stats.games * 0.25)
         fix_bonus = 18.0 if fixes else 0.0
         priority = 55.0 + leak_weight + volume_weight + fix_bonus
 
         if fixes:
             top_fix = fixes[0]
             reason = (
-                f"Repeated opening blunder ({top_fix['played_san']} instead of {top_fix['best_san']} "
+                f"Repeated opening mistake ({top_fix['played_san']} instead of {top_fix['best_san']} "
                 f"{top_fix['occurrences']}x, avg -{top_fix['average_loss_cp']} cp)"
             )
         elif is_leaking:
-            reason = f"High-loss opening leak over the last 12 months ({_format_pct(loss_rate)} loss rate)"
+            reason = f"High-loss opening over the last 12 months ({_format_pct(loss_rate)} loss rate)"
         else:
-            reason = f"Core high-volume weapon ({games} games in the last 12 months): deepen middlegame plans"
+            reason = f"Study the continuations and plans from your {stats.games} recent games"
 
         evidence = (
-            f"Last 12 months: {games} games ({stats['wins']}W-{stats['draws']}D-{stats['losses']}L, "
+            f"Last 12 months: {stats.games} games ({stats.wins}W-{stats.draws}D-{stats.losses}L, "
             f"{_format_pct(win_rate)} win / {_format_pct(loss_rate)} loss)."
         )
         add_recommendation(
@@ -514,33 +532,15 @@ async def build_study_guide(
             target_value="Under 40%",
             trend="worsening" if loss_rate >= 0.52 else "steady",
             concrete_fixes=fixes,
+            opening_stats=stats,
         )
 
-    # Include any concrete opening fix whose playbook had < MIN_OPENING_GAMES in the 12m window
-    seen_ids = {rec["playbook_id"] for rec in recommendations}
-    for pb_id, fixes in fixes_by_playbook.items():
-        if pb_id in seen_ids or not fixes:
-            continue
-        top_fix = fixes[0]
-        add_recommendation(
-            playbook_id=pb_id,
-            priority_score=74.0,
-            reason=(
-                f"Repeated opening mistake: {top_fix['played_san']} instead of "
-                f"{top_fix['best_san']} ({top_fix['occurrences']}x)"
-            ),
-            evidence=(
-                f"Average loss of {top_fix['average_loss_cp']} cp across {top_fix['occurrences']} games "
-                f"in {top_fix['opening_name'] or 'this line'}."
-            ),
-            metric_label="Repeated blunder loss",
-            current_value=f"-{top_fix['average_loss_cp']} cp ({top_fix['occurrences']}x)",
-            target_value=f"Play {top_fix['best_san']}",
-            trend="steady",
-            concrete_fixes=fixes,
-        )
+    def impact(item: dict[str, Any]) -> tuple[float, str]:
+        return -item["priority_score"], item["playbook_id"]
 
-    recommendations.sort(key=lambda item: item["priority_score"], reverse=True)
+    your_openings.sort(key=impact)
+    mastery_skills.sort(key=impact)
+    recommendations = sorted(mastery_skills + your_openings, key=impact)
 
     biggest_phase = max(points.phases, key=lambda p: p.share_of_loss) if points.phases else None
     top_rec = recommendations[0] if recommendations else None
@@ -556,6 +556,8 @@ async def build_study_guide(
             "biggest_phase_share": round(biggest_phase.share_of_loss, 4) if biggest_phase else None,
             "top_focus": top_rec["playbook"]["title"] if top_rec else "Keep building your analyzed library",
         },
-        "recommended": recommendations[:8],
+        "your_openings": your_openings,
+        "mastery_skills": mastery_skills,
+        "recommended": recommendations[:10],
         "catalog": [serialize_playbook(pb) for pb in PLAYBOOKS],
     }
