@@ -40,6 +40,8 @@ from fastapi import HTTPException
 
 import edge_tts
 
+from app.services.spoken_scripts import humanize
+
 logger = logging.getLogger(__name__)
 
 Side = Literal["white", "black"]
@@ -444,6 +446,9 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
             target = norm(i + 2)
             if norm(i + 1) in {"to", "-"} and _SQUARE_WORD.fullmatch(target):
                 diagonal_at = next((at for at in (i + 3, i + 4) if norm(at) == "diagonal"), None)
+                # "the diagonal from a2 to g8", as the spoken scripts say it.
+                if diagonal_at is None and norm(i - 1) == "from" and norm(i - 2) == "diagonal":
+                    diagonal_at = i + 2
                 squares = _diagonal(word, target) if diagonal_at is not None else None
                 if squares is not None and diagonal_at is not None:
                     cues.append(_cue(start, items[diagonal_at][2] + ARROW_HOLD_MS, squares, "blue"))
@@ -710,12 +715,13 @@ async def _stream_edge_tts(spoken_text: str, voice: str, rate: str = DEFAULT_RAT
     return SpeechClip(audio=audio, words=tuple(words))
 
 
-def _prepare(text: str, voice: str) -> str:
+def _prepare(text: str, voice: str, side: Side | None = None) -> str:
     if voice not in ALLOWED_VOICES:
         raise HTTPException(status_code=400, detail="Unknown voice.")
     if len(text) > MAX_TEXT_CHARS:
         raise HTTPException(status_code=400, detail=f"Text is longer than {MAX_TEXT_CHARS} characters.")
-    spoken_text = chess_to_speech(text)
+    # What the voice says is written for the ear (`spoken_scripts`); the page keeps its own words.
+    spoken_text = humanize(text, side)
     if not spoken_text:
         raise HTTPException(status_code=400, detail="Nothing to read aloud.")
     return spoken_text
@@ -730,21 +736,23 @@ async def _clip_for(spoken_text: str, voice: str, *, remember: bool = True) -> S
     )
 
 
-async def synthesize_clip(text: str, voice: str = DEFAULT_VOICE) -> tuple[str, SpeechClip]:
+async def synthesize_clip(
+    text: str, voice: str = DEFAULT_VOICE, side: Side | None = None,
+) -> tuple[str, SpeechClip]:
     """The spoken form of `text` and its clip (audio and word timings), synthesizing each line once."""
-    spoken_text = _prepare(text, voice)
+    spoken_text = _prepare(text, voice, side)
     return spoken_text, await _clip_for(spoken_text, voice)
 
 
-async def synthesize_speech(text: str, voice: str = DEFAULT_VOICE) -> bytes:
+async def synthesize_speech(text: str, voice: str = DEFAULT_VOICE, side: Side | None = None) -> bytes:
     """Return MP3 bytes for `text` read in `voice`, synthesizing each line once."""
-    _, clip = await synthesize_clip(text, voice)
+    _, clip = await synthesize_clip(text, voice, side)
     return clip.audio
 
 
 async def narrate(text: str, voice: str = DEFAULT_VOICE, side: Side | None = None) -> dict:
     """Audio for `text` with the board cues timed to it, from the same cached clip as `synthesize_speech`."""
-    spoken_text, clip = await synthesize_clip(text, voice)
+    spoken_text, clip = await synthesize_clip(text, voice, side)
     return {
         "audio": clip.audio,
         "voice": voice,
@@ -827,21 +835,31 @@ def course_line_speech(line: dict) -> list[str]:
 
 def prewarm_texts() -> list[str]:
     """Every built-in line worth having on disk: Playbook overviews, then course moves."""
+    return list(dict.fromkeys(text for text, _ in prewarm_items()))
+
+
+def prewarm_items() -> list[tuple[str, Side | None]]:
+    """`prewarm_texts` with the side each is read for, which decides how its moves are said."""
     # Imported here: these modules are large, and only the prewarm needs them.
     from app.services.study_courses import BUILTIN_COURSE_PRESETS, parse_pgn_chapters
     from app.services.study_curriculum import PLAYBOOKS
 
-    texts = [playbook_speech(playbook) for playbook in PLAYBOOKS]
+    items: list[tuple[str, Side | None]] = [
+        (playbook_speech(playbook), playbook.color if playbook.color in ("white", "black") else None)
+        for playbook in PLAYBOOKS
+    ]
     for preset in BUILTIN_COURSE_PRESETS.values():
         try:
             chapters = parse_pgn_chapters(preset["pgn"], preset.get("color", "auto"))
         except Exception:  # noqa: BLE001 - one bad preset must not stop the rest
             logger.warning("Skipping course preset %s in the speech prewarm", preset.get("id"), exc_info=True)
             continue
+        colour = preset.get("color")
+        side: Side | None = colour if colour in ("white", "black") else None
         for chapter in chapters:
             for line in chapter["lines"]:
-                texts.extend(course_line_speech(line))
-    return [text for text in dict.fromkeys(texts) if text and len(text) <= MAX_TEXT_CHARS]
+                items.extend((text, side) for text in course_line_speech(line))
+    return [item for item in dict.fromkeys(items) if item[0] and len(item[0]) <= MAX_TEXT_CHARS]
 
 
 async def _rest(stop_event: asyncio.Event | None, seconds: float) -> None:
@@ -875,13 +893,15 @@ async def prewarm_study_tts(
     """
     stats = {"total": 0, "cached": 0, "synthesized": 0, "failed": 0, "stopped": False}
     try:
-        pending = list(texts) if texts is not None else await asyncio.to_thread(prewarm_texts)
+        pending: list[tuple[str, Side | None]] = (
+            [(text, None) for text in texts] if texts is not None else await asyncio.to_thread(prewarm_items)
+        )
     except Exception:  # noqa: BLE001
         logger.warning("Could not list the lines to prewarm", exc_info=True)
         return stats
-    queue: asyncio.Queue[str] = asyncio.Queue()
-    for text in pending:
-        queue.put_nowait(text)
+    queue: asyncio.Queue[tuple[str, Side | None]] = asyncio.Queue()
+    for item in pending:
+        queue.put_nowait(item)
     stats["total"] = len(pending)
     failures_in_a_row = 0
 
@@ -892,11 +912,11 @@ async def prewarm_study_tts(
         nonlocal failures_in_a_row
         while not halted():
             try:
-                text = queue.get_nowait()
+                text, side = queue.get_nowait()
             except asyncio.QueueEmpty:
                 return
             try:
-                spoken_text = _prepare(text, voice)
+                spoken_text = _prepare(text, voice, side)
             except HTTPException:
                 stats["failed"] += 1
                 continue

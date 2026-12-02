@@ -9,11 +9,27 @@ import { Button } from '@/components/ui/button'
 import { ExploreButton } from '@/components/ui/explore-button'
 import { useHint } from '@/hooks/use-hint'
 import { PLAY_ARROW_COLOR } from '@/lib/analysis/board-guidance'
+import { shortOpeningName } from '@/lib/analysis/points-lost'
 import { sanToUci } from '@/lib/chess-utils'
 import { play } from '@/lib/sound'
 import { stopSpeech } from '@/lib/speech'
 import type { ConcreteOpeningFix, MasterPlaybook } from '@/lib/training/study-types'
 import { useAppStore } from '@/store/app-store'
+
+/** A loss in pawns the way a coach says it: "half a pawn", "a pawn", "about 2 pawns". */
+export function spokenPawns(cp: number): string {
+  const pawns = Math.round(Math.abs(cp) / 50) / 2
+  if (pawns <= 0.5) return 'half a pawn'
+  if (pawns === 1) return 'a pawn'
+  return `${pawns.toLocaleString()} pawns`
+}
+
+/** "once", "twice", "5 times". */
+export function spokenTimes(count: number): string {
+  if (count === 1) return 'once'
+  if (count === 2) return 'twice'
+  return `${count.toLocaleString()} times`
+}
 
 const ROLLBACK_DELAY_MS = 600
 /** A second wrong move shows the answer: the drill teaches the move, it does not guard it. */
@@ -286,8 +302,8 @@ export function StudyFixTrainer({
   // The voice gives the answer only once it is on screen.
   const speechId = `fix:${run}:${at}:${told ? 'answer' : 'ask'}`
   const speech = told
-    ? `${fix.best_san} is the move here, not ${fix.played_san}. It saves about ${fix.average_loss_cp} centipawns.`
-    : `${fix.opening_name || 'Your line'}. You played ${fix.played_san} here ${fix.occurrences} times, losing about ${fix.average_loss_cp} centipawns each time. Find the stronger move.`
+    ? `The move here is ${fix.best_san}, not ${fix.played_san}. That's worth about ${spokenPawns(fix.average_loss_cp)}.`
+    : `${fix.opening_name ? `In the ${shortOpeningName(fix.opening_name) ?? fix.opening_name}, you've` : "You've"} played ${fix.played_san} here ${spokenTimes(fix.occurrences)}, and it cost you about ${spokenPawns(fix.average_loss_cp)} each time. What's the stronger move?`
   const playOut = () =>
     onPlayOut({
       fen: fullFen(fix.fen),

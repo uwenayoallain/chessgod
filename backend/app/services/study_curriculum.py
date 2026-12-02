@@ -867,7 +867,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
         core_ideas=(
             "Rule #1 vs 1.d4: NEVER block your c-pawn with ...Nc6 before pushing ...c5 or ...c6! The c-pawn is your lever to challenge White's d4 center.",
             "Against 2.c4 (QGD): 1.d4 d5 2.c4 e6 3.Nc3 Nf6 gives you rock-solid central control. Meet Bg5 with ...Be7, ...O-O, ...h6, and free your position with ...c5 or ...c6 + ...Nbd7 + ...dxc4/...Nd5.",
-            "In the Exchange QGD (Carlsbad Structure, cxd5 exd5): expect White's minority attack (b4-b5). Counter it actively by placing a knight on e4, trading dark-squared bishops (...Bf5/Be7-d6), and playing on the kingside or blocking b5 with ...a6/...b5 or ...c6/...Bf5.",
+            "In the Exchange QGD (Carlsbad Structure, cxd5 exd5): expect White's minority attack (b4-b5). Counter it actively by placing a knight on e4, trading dark-squared bishops (...Bd6, or ...Be7-d6), and playing on the kingside or blocking b5 with ...a6/...b5 or ...c6/...Bf5.",
             "Against the London / Accelerated London (1.d4 d5 2.Bf4): strike early with ...c5! and ...Nc6/...Nf6/...Bd6 to challenge White's pride bishop on f4 (and ...Qb6 targeting b2 if White forgets c3).",
         ),
         white_plans=(

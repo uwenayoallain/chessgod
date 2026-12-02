@@ -755,7 +755,7 @@ BUILTIN_COURSE_PRESETS = {
  6. Nf3 O-O {Castle. Your pieces are out, the f4 pawn is still yours, and ...Nxd5 or ...c6 can come when it suits you. [%cal Ge8g8,Gf6d5] [%csl Gg8]})
 3... d5! {An immediate central break deprives White of time to build d4 and Bc4 under ideal conditions. [%cal Gd7d5]}
 4. exd5 Nf6 5. Bb5+
-(5. Bc4 Nxd5 6. O-O Be7 {Use your turn to unpin the king from the e-file by castling next.})
+(5. Bc4 Nxd5 6. O-O Be7 {Develop the bishop so you can castle next and get your king off the e-file.})
 5... c6 {Give the knight a natural recapture and make White spend another tempo moving the bishop. [%cal Gc7c6]}
 6. dxc6 Nxc6 {Recapture and develop. Now look for a forcing move: the bishop on b5 has no defender. [%cal Gb8c6,Rb5c6] [%csl Rb5]}
 7. O-O Qb6+ {Check on the a7-g1 diagonal and attack the loose bishop on b5 at the same time. White can answer the check but cannot save the bishop. [%cal Gd8b6,Gb6g1,Gb6b5] [%csl Rg1,Rb5]}
@@ -1157,8 +1157,9 @@ BUILTIN_COURSE_PRESETS = {
 (5... d5 6. h3 c5 7. c3 Nc6 8. Nbd2
  {Against a fixed d5 pawn, keep your d4 strong and let h3 provide a retreat on h2 against ...Nh5. [%cal Gf4h2,Gc3d4]})
 6. O-O Nbd7 7. h3 Qe8
-(7... e5 8. Bh2 Re8 9. c4
- {Take the bishop out of attack while keeping the long diagonal. c4 gains room for Nc3 and encourages Black to clarify the center. [%cal Gh2e5,Gb1c3]})
+(7... e5 8. Bh2 {Take the bishop out of attack while keeping the long diagonal. [%cal Gh2e5]}
+ 8... Re8 9. c4
+ {Gain room for Nc3 and encourage Black to clarify the center. [%cal Gb1c3]})
 8. c4 e5 9. Bh2 {Against ...e5, use the bishop's retreat and keep tension. If Black exchanges on d4, the e-file can be more valuable than a premature kingside attack. [%cal Gh2e5,Ge3d4]} *
 """,
     },
@@ -1201,7 +1202,7 @@ BUILTIN_COURSE_PRESETS = {
 17. Na4 {Improve the c3 knight before piling up on c6. From a4 it can jump to c5 or b6, hitting the bishop on d7. [%cal Gc3a4,Ga4c5,Ga4b6] [%csl Gc5,Gb6,Rc6]}
 17... h6 {Black asks the bishop to decide and makes an escape square for the king. [%cal Rh6g5] [%csl Yh7]}
 18. Bxf6 {Remove the knight that can play ...Ne4, then return to the queenside. [%cal Gg5f6] [%csl Ge4]}
-18... Qxf6 {Keep the kingside pawn cover intact and bring the queen to a diagonal that attacks d4. [%cal Gd8f6,Rf6d4] [%csl Yd4]}
+18... Qxf6 {Black keeps the kingside pawn cover intact and brings the queen to a diagonal that attacks d4. [%cal Gd8f6,Rf6d4] [%csl Yd4]}
 19. Nb6 {Jump to b6 and fork the a8 rook and the d7 bishop. Black has to give up the bishop or the exchange. [%cal Ga4b6,Gb6a8,Gb6d7] [%csl Ra8,Rd7]}
 19... Rad8 {Black saves the rook and lets the bishop go. [%cal Ra8d8] [%csl Yd7]}
 20. Nxd7 {Take the bishop. Now c6 has lost a defender and Black's light squares are weaker. [%cal Gb6d7] [%csl Gd7,Rc6]}
@@ -1222,15 +1223,15 @@ BUILTIN_COURSE_PRESETS = {
  9... b5 {Gain another tempo on the bishop, at the cost of spending a third move on the queenside chase. [%cal Rb5a4] [%csl Ya4]}
  10. Bc2 {Tuck the bishop away. It can defend e4 once the d3 pawn advances or exchanges. [%cal Ga4c2,Gc2e4] [%csl Ge4]})
 8. a4 {Control b5 and give the bishop a2 as a retreat. Black can still play ...b5, but it now needs more preparation. [%cal Ga2a4,Ga4b5] [%csl Gb5,Ga2]}
-8... Ba7 {Preserve pressure on f2 and leave c5 open for later play. [%cal Gc5a7,Ra7f2] [%csl Yf2]}
+8... Ba7 {Black keeps the pressure on f2 and leaves c5 open for later play. [%cal Gc5a7,Ra7f2] [%csl Yf2]}
 9. Re1 {Reinforce e4 and clear f1 for the knight. If Black opens the center with ...d5, your rook is already on the right file. [%cal Gf1e1,Ge1e4] [%csl Gf1]}
 9... h6 {Black keeps a knight or bishop off g5 and waits to see where White commits the b1 knight. [%cal Gh6g5] [%csl Yg5]}
 (9... d5 {Black challenges e4 before the knight tour. Handle the center first. [%cal Rd6d5,Rd5e4] [%csl Yd5]}
  10. exd5 {Exchange and take away the threat to e4. The rook now faces the e5 pawn. [%cal Ge4d5,Ge1e5] [%csl Re5]}
- 10... Nxd5 {Keep the queen out of range of the c4 bishop and centralize the knight. [%cal Gf6d5] [%csl Yd5]}
+ 10... Nxd5 {Black takes back with the knight, keeping the queen out of range of the c4 bishop. [%cal Gf6d5] [%csl Yd5]}
  11. Nbd2 {Develop while reinforcing f3. The queen knight can still head for f1 once you have checked ...Nf4 and ...Be6. [%cal Gb1d2,Gd2f3,Gd2f1] [%csl Gd2]})
 10. Nbd2 {Start the tour with e4 covered and ...Bg4 discouraged. The knight also backs up f3 on its way through. [%cal Gb1d2,Gd2f1] [%csl Gf1]}
-10... Re8 {Reinforce e5 for a possible central opening. Black's queenside bishop still needs a route into play. [%cal Gf8e8,Ge8e5] [%csl Ye5]}
+10... Re8 {Black reinforces e5 for a possible central opening. The queenside bishop still needs a route into play. [%cal Gf8e8,Ge8e5] [%csl Ye5]}
 11. Nf1 {Use the square the rook vacated. The knight is one step away from attacking the kingside without abandoning e4. [%cal Gd2f1,Gf1g3] [%csl Gg3]}
 11... b6 {Black chooses to develop the c8 bishop via b7, where it will look down the long diagonal. [%cal Gb7b6,Gc8b7] [%csl Yb7]}
 12. Ng3 {Cover e4 and prepare Nf5. Before jumping, check whether Black can drive the knight out with ...g6. [%cal Gf1g3,Gg3e4,Gg3f5] [%csl Gf5]}
@@ -1455,7 +1456,7 @@ BUILTIN_COURSE_PRESETS = {
  3... d6 4. Be3 {Against the Modern the plan is the same: Be3, Qd2, f3, and the h-pawn. [%cal Ge3h6,Gh2h4] [%csl Gh6]}
  4... a6 5. Qd2 {Line up queen and bishop toward h6. [%cal Gd2h6,Ge3h6] [%csl Gh6]}
  5... b5 6. f3 {Protect e4, which ...Bb7 will soon attack. [%cal Gf3e4,Rb7e4] [%csl Ge4]}
- 6... Nd7 7. h4 {Protect e4 with f3, then use the h-pawn to break open g6. [%cal Gh4h5,Gf3e4] [%csl Gg6]}
+ 6... Nd7 7. h4 {With e4 protected by f3, use the h-pawn to break open g6. [%cal Gh4h5,Gf3e4] [%csl Gg6]}
  7... h5 8. Nh3 {The knight heads for g5, a hole created by ...h5. From there it eyes f7 and e6. [%cal Gh3g5,Gg5f7,Gg5e6] [%csl Gg5]}
  8... Bb7 9. Ng5 {The knight sits on g5 and Black cannot easily chase it. Castle long next and keep building. [%cal Gg5f7,Ge1c1] [%csl Gg5]})
 2. d4 {Take the center. Black allows it and plans to attack it later. [%cal Gd2d4] [%csl Gd4,Ge4]}
@@ -1587,7 +1588,7 @@ BUILTIN_COURSE_PRESETS = {
 4... Nbd7 5. Bc4 {Aim at f7. Black must watch for sacrifices there before castling. [%cal Gc4f7] [%csl Rf7]}
 5... Be7 {The solid move order. Black gets ready to castle before touching the queenside.}
 (5... c6? 6. dxe5 {Open the center while Black's king is still on e8. The d-file and the f7 square are both weak. [%cal Gd4e5,Gc4f7] [%csl Rf7]}
- 6... Nxe5 7. Nxe5 {Trade knights, so the e5 pawn has to recapture and the d-file opens. [%cal Gf3e5] [%csl Re5]}
+ 6... Nxe5 7. Nxe5 {Trade knights. The d6 pawn has to take back on e5, and the d-file opens. [%cal Gf3e5] [%csl Re5]}
  7... dxe5 8. Bxf7+ {Take the pawn with check. If the king takes back, Qxd8 wins the queen on the open file. [%cal Gc4f7,Gd1d8] [%csl Rf7,Re8]}
  8... Ke7 9. Qxd8+ {Trade queens with check. Black's king cannot castle and you keep the extra pawn. [%cal Gd1d8] [%csl Gd8]}
  9... Kxd8 10. Be3 {Develop and take a7 and c5 from Black. A clean pawn up with the safer king. [%cal Gc1e3,Ge3a7] [%csl Ga7]})
@@ -1615,7 +1616,7 @@ BUILTIN_COURSE_PRESETS = {
 4. Nf3 {Retreat to the best square. Do not play 4.Nxf7, which gives Black a strong attack. [%cal Ge5f3] [%csl Gf3]}
 4... Nxe4 5. d4 {Build the classic center. Black's knight looks active, but c4 and Nc3 will chase it. [%cal Gd4d5] [%csl Ye4]}
 (5. Nc3 {Trade knights and go for opposite-side castling. It is the sharpest answer. [%cal Gc3e4] [%csl Re4]}
- 5... Nxc3 6. dxc3 {Take toward the center line. The d-file opens for your queen and rook. [%cal Gd1d8] [%csl Gc3]}
+ 5... Nxc3 6. dxc3 {Take back with the d-pawn. The d-file opens for your queen and rook. [%cal Gd1d8] [%csl Gc3]}
  6... Be7 7. Be3 {Develop toward the queenside, where your king will go. [%cal Gc1e3,Ge1c1] [%csl Gc1]}
  7... Nc6 8. Qd2 {Connect the queen and get ready to castle long. [%cal Gd2d8,Ge1c1] [%csl Gc1]}
  8... Be6 9. O-O-O {Castle long and storm with h4 and g4. Black's king will be on the other side. [%cal Ge1c1,Gh2h4,Gg2g4] [%csl Gc1]}

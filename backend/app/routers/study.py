@@ -143,7 +143,7 @@ class StudyTtsIn(BaseModel):
 @router.post("/tts")
 async def study_tts_audio(payload: StudyTtsIn) -> Response:
     """Read a Playbook or lesson line aloud as MP3, chess notation spoken as words."""
-    audio = await study_tts.synthesize_speech(payload.text, payload.voice)
+    audio = await study_tts.synthesize_speech(payload.text, payload.voice, payload.side)
     return Response(content=audio, media_type="audio/mpeg", headers=_TTS_CACHE_HEADERS)
 
 
