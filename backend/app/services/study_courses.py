@@ -696,7 +696,7 @@ BUILTIN_COURSE_PRESETS = {
  (4. d3 d5 {White is slow, so take the center at once. [%cal Gd7d5,Gd5e4] [%csl Re4]}
   5. exd5 Nxd5 {Recapture with the knight. It stands in the center and both your bishops are free. [%cal Gf6d5] [%csl Gd5]}
   6. Be2 Bb4 {Pin the c3 knight, the piece that challenges your knight on d5. [%cal Gf8b4,Gb4e1] [%csl Rc3]}
-  7. Bd2 Nxc3 {Trade before White can break the pin. [%cal Gd5c3] [%csl Rc3]}
+  7. Bd2 Nxc3 {Trade knights. Whichever way White takes back, the c-pawns end up doubled. [%cal Gd5c3] [%csl Rc3]}
   8. Bxc3 Bxc3+ {Take back at once. Your own bishop was attacked, and now White's pawns are doubled. [%cal Gb4c3] [%csl Rc3]}
   9. bxc3 O-O {Castle. The doubled c-pawns are a long-term target, and your position is easy to play. [%cal Ge8g8] [%csl Gg8,Rc3]}
   10. O-O Qd6 {Develop the queen. It guards e5 and frees d8 for a rook, which will press on d3. [%cal Gd8d6,Gd6e5,Gf8d8] [%csl Ge5,Rd3]})
@@ -704,14 +704,14 @@ BUILTIN_COURSE_PRESETS = {
  5. Nxd4 Bb4 {Pin the c3 knight. It is the only defender of e4, so your f6 knight now threatens to take there. [%cal Gf8b4,Gf6e4] [%csl Re4]}
  6. Nxc6 bxc6 {Take toward the center. The b-file opens for your rook and the c6 pawn supports ...d5. [%cal Gb7c6,Gc6d5] [%csl Gd5]}
  7. Bd3 d5 {Strike now. With the c3 knight pinned, White cannot keep up the pressure on d5. [%cal Gd7d5,Gd5e4] [%csl Re4]}
- 8. exd5 cxd5 {Take with the pawn. You have two central pawns and open lines for both bishops. [%cal Gc6d5] [%csl Gd5]}
+ 8. exd5 cxd5 {Take with the pawn. Your d5 pawn is the only central pawn left, and both bishops have open lines. [%cal Gc6d5] [%csl Gd5]}
  9. O-O O-O {Castle. Your king is safe and the b-file belongs to your rook. [%cal Ge8g8,Ga8b8] [%csl Gg8]}
- 10. Bg5 c6 {Support d5 a second time. The pin on f6 cannot win anything now, and ...h6 can follow. [%cal Gc7c6,Gc6d5] [%csl Gd5]})
+ 10. Bg5 c6 {Support d5 with a pawn. The pin on f6 cannot win anything now, and ...h6 can follow. [%cal Gc7c6,Gc6d5] [%csl Gd5]})
 (3. c3 Nf6 {Hit e4 at once. White's c3 took the best square from the b1 knight, so e4 is short of defenders. [%cal Gg8f6,Gf6e4] [%csl Re4]}
  4. d4 exd4 {Take. If White pushes e5, your knight has a central square on d5. [%cal Ge5d4,Gf6d5] [%csl Gd5]}
  5. e5 Nd5 {Jump to the center instead of retreating. From d5 the knight eyes c3 and e3. [%cal Gf6d5,Gd5c3,Gd5e3] [%csl Gd5]}
  6. cxd4 Bb4+ {Check first. White has to block, and you can trade off a defender of d4. [%cal Gf8b4,Gb4e1] [%csl Re1]}
- 7. Bd2 Bxd2+ {Trade bishops. Fewer white pieces are left to protect d4 and e5. [%cal Gb4d2] [%csl Rd2]}
+ 7. Bd2 Bxd2+ {Trade bishops. White's bishop could have defended d4 and e5 from e3 or f4. [%cal Gb4d2] [%csl Rd2]}
  8. Nbxd2 d6 {Hit the e5 pawn. White's center is loose and your pieces are ready to press on it. [%cal Gd7d6,Gd6e5] [%csl Re5]}
  9. Bb5 O-O {Castle. The pin on c6 does not hurt you, and your rook can come to e8 against e5. [%cal Ge8g8,Gf8e8] [%csl Gg8,Re5]})
 3... exd4 4. Nxd4
@@ -858,7 +858,7 @@ BUILTIN_COURSE_PRESETS = {
  (3. c4 e6 {Support d5. This is the Queen's Gambit Declined. [%cal Ge7e6,Ge6d5] [%csl Gd5]}
   4. Nc3 Be7 {Develop and get ready to castle. [%cal Gf8e7,Ge8g8] [%csl Gg8]}
   5. Bf4 O-O {Castle first. Then ...c5 hits the center. [%cal Ge8g8,Gc7c5] [%csl Gg8]}
-  6. e3 c5 {Strike at d4. If White takes on c5, your bishop recaptures with tempo. [%cal Gc7c5,Gc5d4] [%csl Rd4]}
+  6. e3 c5 {Strike at d4. If White takes on c5, your bishop takes back in one move and stands actively. [%cal Gc7c5,Gc5d4] [%csl Rd4]}
   7. dxc5 Bxc5 {Recapture. The bishop is active and its pressure on e3 slows White down. [%cal Ge7c5,Gc5e3] [%csl Re3]})
  3... e6 {Support d5 and open the f8 bishop. [%cal Ge7e6,Gf8d6] [%csl Gd5]}
  4. Bd3 c5 {Hit d4 at once. This is how you meet the Colle setup. [%cal Gc7c5,Gc5d4] [%csl Rd4]}
@@ -925,7 +925,7 @@ BUILTIN_COURSE_PRESETS = {
   6... Bb4 7. Nxc6 {Trade knights so Black's pawns get split. The c6 knight was also eyeing e5 and d4. [%cal Gd4c6] [%csl Rc6]}
   7... bxc6 8. O-O {Castle. Your king is safe, and e5 is coming to kick the f6 knight. [%cal Ge1g1,Ge4e5] [%csl Gg1]}
   8... O-O 9. e5 {Kick the knight. On d5 it can be traded off, and your e5 pawn cramps Black's kingside. [%cal Ge4e5,Ge5f6] [%csl Rf6]})
- 6. Qxd4 {Recapture with the queen. Black has no knight left to chase it with tempo. [%cal Gd1d4] [%csl Gd4]}
+ 6. Qxd4 {Recapture with the queen. The c6 knight is gone, so no knight can chase it with tempo. [%cal Gd1d4] [%csl Gd4]}
  6... Nf6
  (6... c5 7. Qd5 {Threaten Qxf7 mate. The queen and the c4 bishop both hit f7. [%cal Gd4d5,Gd5f7,Gc4f7] [%csl Rf7]}
   7... Qe7 8. Nc3 {Develop. ...c5 left d5 and the d7 pawn weak, and your pieces will use them. [%cal Gb1c3,Gc3b5,Gc3d5] [%csl Gd5,Rd7]}
@@ -944,12 +944,9 @@ BUILTIN_COURSE_PRESETS = {
   5... Nf6 6. d5 {Gain space with tempo on the c6 knight. [%cal Gd4d5,Gd5c6] [%csl Rc6]}
   6... Nb8 7. Bd3 {Bring the bishop back to guard e4. Your d5 pawn blocked its diagonal anyway. [%cal Gc4d3,Gd3e4] [%csl Ge4]}
   7... O-O 8. O-O {Castle. You have more space, and c4 next will clamp the queenside. [%cal Ge1g1,Gc3c4] [%csl Gg1]})
- 5. d3 {The quiet setup. You know these plans from the Giuoco Pianissimo. [%cal Gd2d3,Gd3e4] [%csl Ge4]}
- 5... Be7 6. O-O {Castle before anything else. Black has no quick way to bother you. [%cal Ge1g1] [%csl Gg1]}
- 6... O-O 7. Bb3 {Step back before ...Na5 or ...d5 hits the bishop. It still aims at f7. [%cal Gc4b3,Gb3f7] [%csl Gf7]}
- 7... Re8 8. Re1 {Guard e4 with the rook. [%cal Gf1e1,Ge1e4] [%csl Ge4]}
- 8... h6 9. h3 {Take g4 away from Black's bishop and knight. [%cal Gh2h3] [%csl Gg4]}
- 9... Bf8 10. Nbd2 {Start the knight tour. Nf1 and Ng3 come next. [%cal Gb1d2,Gd2f1,Gf1g3] [%csl Gg3]})
+ 5. Ng5 {Hit f7 with the knight and the bishop. Black spent two moves on the d-pawn, so this is the Two Knights attack with c3 played for free. [%cal Gf3g5,Gg5f7,Gc4f7] [%csl Rf7]}
+ 5... d5 6. exd5 {Take. Your d5 pawn now hits the c6 knight, and f7 is still under attack. [%cal Ge4d5,Gd5c6] [%csl Rc6,Rf7]}
+ 6... Na5 7. Qa4+ {Check, and the queen also hits the a5 knight. If Black blocks with ...Bd7, Qxa5 wins it. [%cal Gd1a4,Ga4e8,Ga4a5] [%csl Ra5]})
 (3... Nd4 4. Nxd4 {Trade the knight off. Do not take on e5: after ...Qg5 Black hits your knight and g2 at once. [%cal Gf3d4,Rd8g5,Rg5g2] [%csl Rg2]}
  4... exd4 5. O-O {Castle. Black's pawn on d4 is weak, and c3 will soon question it. [%cal Ge1g1,Gc2c3] [%csl Rd4]}
  5... Nf6
@@ -976,8 +973,8 @@ BUILTIN_COURSE_PRESETS = {
 [Orientation "White"]
 
 1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. d3 Nf6 5. O-O d6 6. c3 O-O 7. Re1 Be6
-(7... Na5 8. Bb5 c6 9. Ba4 b5 10. Bc2
- {Let Black spend pawn moves chasing your bishop. From c2 it can support e4 and watch h7 once you have shifted the d-pawn. [%cal Gc2e4,Gc2h7]})
+(7... Na5 8. Bb5 c6 9. Ba4 b5 10. b4
+ {Hit the c5 bishop and the a5 knight with one pawn. If ...bxa4, take the bishop with bxc5, and the a5 knight cannot safely use b3 or c4. [%cal Gb4c5,Gb4a5] [%csl Rc5,Ra5]})
 8. Bb3 {Preserve the Italian bishop's pressure on f7. If Black trades on b3, the a-pawn recapture opens a file for your rook. [%cal Ga2b3]}
 (8. Bxe6 fxe6 9. b4 Bb6 10. Nbd2
  {The exchange gives up the bishop pair but invites Black to defend e6. Watch the semi-open f-file before attacking there yourself. [%csl Re6,Rf2]})
@@ -1000,8 +997,10 @@ BUILTIN_COURSE_PRESETS = {
  10. c4 {Support the d5 pawn and keep the a5 knight out of c4. [%cal Gc3c4,Gc4d5] [%csl Gd5]}
  10... c6 {Black attacks your pawn chain from the side. [%cal Rc7c6,Rc6d5] [%csl Rd5]}
  11. d6 {Push past the attack. The d6 pawn cramps Black and is protected by the c5 pawn. [%cal Gd5d6,Gc5d6] [%csl Gd6]})
-8. Re1 Re8 9. b4 Bf8 10. Qb3 Be6
-{The queen and bishop both look at f7, and b4 has earned time to place the queen. Bring the queenside knight out before counting on tactics. [%cal Gb3f7,Gc4f7]} *
+8. Re1 Re8 9. d4 {Strike at e5 while Black's pieces are loose. The pawn hits the c5 bishop, and e5 is attacked three times and defended twice. [%cal Gd4c5,Gd4e5,Gf3e5,Ge1e5] [%csl Re5]}
+9... Bb6 10. dxe5 {Take the pawn. You are a pawn up. [%cal Gd4e5]}
+10... Be6 11. Bg5 {Develop with tempo: the bishop hits the queen on d8. [%cal Gg5d8]}
+11... Qd7 12. Nbd2 {Bring out the last knight. You are still a pawn up. [%cal Gb1d2]} *
 """,
     },
     "anti_sicilian_caro_white": {
@@ -1027,10 +1026,10 @@ BUILTIN_COURSE_PRESETS = {
  4. e5 {Gain space. This is the French Advance structure, with your chain pointing at the kingside. [%cal Ge4e5,Gd2d4] [%csl Ge5]}
  4... Nc6 5. d4 {Complete the chain. If Black plays ...Qb6, you are in your French Advance main line. [%cal Gd2d4,Gc3d4] [%csl Gd4]}
  5... Qb6 6. a3 {Prepare b4 and keep the queenside in your hands. [%cal Ga2a3,Gb2b4] [%csl Gb4]}
- 6... c4 7. Nbd2 {Guard b3 and c4, so the black knight never lands there. [%cal Gb1d2,Gd2b3,Gd2c4] [%csl Gb3]}
+ 6... c4 7. Nbd2 {Guard b3, so the black knight never lands there, and hit the c4 pawn. [%cal Gb1d2,Gd2b3,Gd2c4] [%csl Gb3]}
  7... Na5 8. Be2 {Develop and castle next. The plans are the same as in your French course. [%cal Gf1e2,Ge1g1] [%csl Gg1]})
 (2... d6 3. Bb5+ {Check. A bishop trade keeps the game calm and takes away Black's light-squared bishop. [%cal Gf1b5,Gb5e8] [%csl Re8]}
- 3... Bd7 4. Bxd7+ {Trade. Black's queen has to recapture. [%cal Gb5d7] [%csl Rd7]}
+ 3... Bd7 4. Bxd7+ {Trade. Black usually takes back with the queen. [%cal Gb5d7] [%csl Rd7]}
  4... Qxd7 5. O-O {Castle. Next, c3 and d4 build a big center. [%cal Ge1g1,Gc2c3,Gd2d4] [%csl Gd4]}
  5... Nc6 6. c3 {Prepare d4. [%cal Gc2c3,Gc3d4] [%csl Gd4]}
  6... Nf6 7. Re1 {Guard e4 before pushing d4. [%cal Gf1e1,Ge1e4] [%csl Ge4]}
@@ -1469,7 +1468,7 @@ BUILTIN_COURSE_PRESETS = {
  7... Nbd7 8. g4 {Gain space before Black can play ...f5. The g-pawn will kick the f6 knight. [%cal Gg2g4,Gg4g5] [%csl Gg5]}
  8... a6 9. h4 {Back up the g-pawn and prepare g5. [%cal Gh4g5,Gg4g5] [%csl Gg5]}
  9... h5 10. g5 {Kick the knight off f6. It must go to the edge. [%cal Gg5f6] [%csl Rf6]}
- 10... Nh7 11. O-O-O {Castle long so the rooks join the kingside. The f6 knight was pushed to the edge. [%cal Ge1c1,Gh1h2] [%csl Rh7]})
+ 10... Nh7 11. a4 {Take space first. With a4 in, ...b5 just loses a pawn to the a-pawn, the c3 knight and the f1 bishop, so Black has no quick way to open the side where your king will castle. [%cal Ga2a4,Gc3b5,Gf1b5] [%csl Gb5]})
 7. O-O-O {Castle on the other side, so your pawns can storm Black's king without exposing yours. [%cal Ge1c1,Gh2h4] [%csl Gc1]}
 7... b5 8. Bh6 {Trade off the g7 bishop. Without it, the dark squares around Black's king are weak. [%cal Ge3h6,Gh6g7] [%csl Rg7]}
 8... Bxh6 9. Qxh6 {Your queen sits next to the king, and h7 is already a target. [%cal Gh6h7] [%csl Rh7]}

@@ -76,6 +76,8 @@ ENDGAME_LABEL_RE = re.compile(r"\b(pawn|knight|bishop|rook|queen)\s+endgame", re
 OPENING_TABIYA_FLOOR_CP = -80
 # An opponent move losing this much from a position not yet decided is a blunder.
 OPPONENT_BLUNDER_CP = 200
+# Positions searched per engine run; the cache is saved after each.
+CHUNK_POSITIONS = 150
 DECIDED_CP = 300
 
 
@@ -341,24 +343,30 @@ def run_sf19_batch(
 
     script = ROOT / "scripts" / "engine" / "audit_courses_sf19.mjs"
     out_file = (cache_path.with_suffix(".batch.json") if cache_path else Path("/tmp/sf19-audit-batch.json"))
-    payload = json.dumps({"fens": missing, "depth": depth, "workers": workers, "outputPath": str(out_file)})
-    proc = subprocess.run(
-        ["node", str(script)],
-        input=payload,
-        text=True,
-        capture_output=True,
-        check=True,
-    )
-    if proc.stderr.strip():
-        print(proc.stderr.strip(), file=sys.stderr)
-    batch_results = json.loads(out_file.read_text(encoding="utf-8"))["results"]
-    try:
-        out_file.unlink()
-    except OSError:
-        pass
-    merged = {**cached, **batch_results}
-    if cache_path:
-        cache_path.write_text(json.dumps({"depth": depth, "results": merged}), encoding="utf-8")
+    merged = dict(cached)
+    # Searched in chunks, and the cache is saved after each one: a deep run over the
+    # whole curriculum takes the best part of an hour on this laptop, and one that was
+    # stopped part way lost everything it had searched.
+    for start in range(0, len(missing), CHUNK_POSITIONS):
+        chunk = missing[start:start + CHUNK_POSITIONS]
+        payload = json.dumps({"fens": chunk, "depth": depth, "workers": workers, "outputPath": str(out_file)})
+        proc = subprocess.run(
+            ["node", str(script)],
+            input=payload,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        if proc.stderr.strip():
+            print(proc.stderr.strip(), file=sys.stderr)
+        merged.update(json.loads(out_file.read_text(encoding="utf-8"))["results"])
+        try:
+            out_file.unlink()
+        except OSError:
+            pass
+        if cache_path:
+            cache_path.write_text(json.dumps({"depth": depth, "results": merged}), encoding="utf-8")
+        print(f"[sf19-audit] {min(start + CHUNK_POSITIONS, len(missing))}/{len(missing)} searched", file=sys.stderr)
     return merged
 
 

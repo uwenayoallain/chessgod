@@ -203,10 +203,79 @@ def test_cue_for_the_seventh_rank(words):
     assert black["squares"] == [f"{file}2" for file in "abcdefgh"]
 
 
-def test_cue_for_the_back_rank_is_both_back_ranks_in_red():
+def test_cue_for_the_back_rank_is_both_back_ranks_in_red_when_nothing_says_whose():
     (only,) = extract_speech_cues(spoken("back-rank"))
     assert only["color"] == "red"
     assert only["squares"] == [f"{file}1" for file in "abcdefgh"] + [f"{file}8" for file in "abcdefgh"]
+
+
+def rank_of(text: str, side=None, kind="red") -> list[set[str]]:
+    words = chess_to_speech(text).split()
+    return [
+        {square[1] for square in found["squares"]}
+        for found in extract_speech_cues(spoken(*words), side)
+        if found["color"] == kind and len(found["squares"]) > 2
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "side", "rank"),
+    [
+        # Whose it is, said outright.
+        ("Black's back rank is weak.", "white", "8"),
+        ("White's back rank is weak.", "black", "1"),
+        ("Your back rank is weak.", "black", "8"),
+        ("Their back rank is weak.", "black", "1"),
+        # A square on one of the two ranks, named nearby, as the course writes it.
+        ("2... Re1+. Black tries another check on the back rank. Recount the defenders of e1.", "white", "1"),
+        ("Your knight has just one defender, the d8 rook, which also guards the back rank.", "white", "8"),
+    ],
+)
+def test_the_back_rank_lit_is_the_one_the_words_mean(text, side, rank):
+    # Lighting both ranks for every mention read as "the whole edge of the board".
+    assert rank_of(text, side) == [{rank}]
+
+
+def test_a_back_rank_named_in_general_still_lights_both():
+    text = "What new checks, captures, forks, pins, or back-rank threats did you just uncover?"
+    assert rank_of(text, "white") == [{"1", "8"}]
+
+
+@pytest.mark.parametrize(
+    ("text", "side", "rank"),
+    [
+        ("Black's seventh rank is open.", "white", "2"),
+        ("White's seventh rank is open.", "black", "7"),
+        # The black king on b7 is on the seventh rank of the board, whoever the course is for.
+        ("6... Kb7. Black approaches from the seventh rank, but c7 is still covered.", "black", "7"),
+        ("Black's rook on the second rank.", "white", "7"),
+        ("Your rook reaches the seventh rank.", "black", "2"),
+    ],
+)
+def test_an_ordinal_rank_follows_its_owner_or_the_squares_near_it(text, side, rank):
+    assert rank_of(text, side, kind="blue") == [{rank}]
+
+
+@pytest.mark.parametrize(
+    ("text", "side", "squares"),
+    [
+        # The opponent's castling in a White course lights Black's king, not yours.
+        ("9... O-O. Castle.", "white", ["g8", "f8"]),
+        ("9. O-O-O, castling long.", "black", ["c1", "d1"]),
+        ("Black castles kingside.", "white", ["g8", "f8"]),
+        ("If you castle long, attack.", "black", ["c8", "d8"]),
+        ("Castle short.", "white", ["g1", "f1"]),
+    ],
+)
+def test_castling_lights_the_king_of_whoever_castles(text, side, squares):
+    cues = extract_speech_cues(spoken(*chess_to_speech(text).split()), side)
+    assert cues[0]["squares"] == squares
+
+
+def test_a_numbered_castling_move_says_who_castles():
+    assert chess_to_speech("9... O-O. Castle.") == "Black castles kingside. Castle."
+    assert chess_to_speech("11. O-O-O") == "White castles queenside"
+    assert chess_to_speech("Then O-O.") == "Then castles kingside."
 
 
 def test_cue_for_the_center():

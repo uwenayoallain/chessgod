@@ -136,6 +136,12 @@ def _speak_san(match: re.Match[str]) -> str:
     parts: list[str]
     if castle := match.group("castle"):
         parts = ["castles queenside" if castle == "O-O-O" else "castles kingside"]
+        # "9... O-O" is Black's move and "9. O-O" White's. The number is not read,
+        # so the mover is said instead, or the board would light the wrong king.
+        if "..." in match.group(0):
+            parts.insert(0, "Black")
+        elif match.group("num"):
+            parts.insert(0, "White")
     elif piece := match.group("piece"):
         parts = [_PIECE_NAMES[piece]]
         if disamb := match.group("disamb"):
@@ -242,6 +248,19 @@ _ORDINALS: Final = {
 }
 _CASTLING_WORDS: Final = frozenset({"castles", "castle", "castling", "castled"})
 _CENTER_WORDS: Final = frozenset({"center", "centre", "central"})
+# Whose rank or king a phrase means. "self" is the side the narration speaks to.
+_POSSESSIVE_OWNERS: Final = {
+    "white's": "white", "whites": "white", "black's": "black", "blacks": "black",
+    "your": "self", "their": "other", "opponent's": "other", "enemy": "other",
+}
+_SUBJECT_OWNERS: Final = {
+    **_POSSESSIVE_OWNERS, "white": "white", "black": "black", "you": "self", "they": "other",
+    "opponent": "other",
+}
+# A pause this long between two words is a sentence or clause break.
+SENTENCE_GAP_MS: Final = 330
+# Squares named this many words away still say which rank a phrase means.
+_RANK_EVIDENCE_WORDS: Final = 24
 _CENTER: Final = ("d4", "e4", "d5", "e5")
 _KINGSIDE_ZONE: Final = ("f4", "g4", "h4", "f5", "g5", "h5")
 _QUEENSIDE_ZONE: Final = ("a4", "b4", "c4", "a5", "b5", "c5")
@@ -276,6 +295,20 @@ def _as_timing(word: WordTiming | dict) -> WordTiming:
     return WordTiming(text=str(word["text"]), start_ms=int(word["start_ms"]), end_ms=int(word["end_ms"]))
 
 
+def _punctuated_ends(raw: Sequence[WordTiming], items: Sequence[tuple[str, int, int]]) -> set[int]:
+    """Indices into `items` of words written with a full stop, question or exclamation mark after them."""
+    ends: set[int] = set()
+    at = -1
+    for word in raw:
+        parts = [part for part in word.text.split() if part.strip(_EDGE_PUNCTUATION)]
+        if not parts:
+            continue
+        at += len(parts)
+        if parts[-1].rstrip("\"')\u2019\u201d").endswith((".", "!", "?")):
+            ends.add(at)
+    return {end for end in ends if end < len(items) - 1}
+
+
 def _split_words(words: Iterable[WordTiming | dict]) -> list[tuple[str, int, int]]:
     """Normalized (word, start, end) triples, one per spoken word.
 
@@ -300,6 +333,16 @@ def _split_words(words: Iterable[WordTiming | dict]) -> list[tuple[str, int, int
             out.append((part, round(cursor), round(cursor + share)))
             cursor += share
     return out
+
+
+def _owner(name: str, side: Side | None) -> Side | None:
+    if name in ("white", "black"):
+        return name  # type: ignore[return-value]
+    if side is None:
+        return None
+    if name == "self":
+        return side
+    return "black" if side == "white" else "white"
 
 
 def _file_squares(file: str) -> list[str]:
@@ -345,12 +388,53 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
     whose point of view the narration takes: it decides where "castles" lands
     and which rank "the seventh rank" is.
     """
-    items = _split_words(words)
+    raw = [_as_timing(word) for word in words]
+    items = _split_words(raw)
     count = len(items)
     cues: list[dict] = []
+    # Where sentences end: written punctuation when the words carry it, else a pause.
+    ends = {
+        at for at in range(count - 1)
+        if items[at + 1][1] - items[at][2] >= SENTENCE_GAP_MS
+    }
+    ends |= _punctuated_ends(raw, items)
 
     def norm(at: int) -> str:
-        return items[at][0] if 0 <= at < count else ""
+        return items[at][0].replace("\u2019", "'") if 0 <= at < count else ""
+
+    def owner_before(at: int, table: dict[str, str], reach: int = 3) -> Side | None:
+        """Whose rank or king the words just before `at`, in the same sentence, name."""
+        for back in range(at - 1, max(-1, at - 1 - reach), -1):
+            if back in ends:
+                break
+            if (name := table.get(norm(back))) is not None:
+                return _owner(name, side)
+        return None
+
+    def sentence_of(at: int) -> int:
+        number = 0
+        for end in ends:
+            if end < at:
+                number += 1
+        return number
+
+    def rank_from_squares(at: int, candidates: tuple[int, ...]) -> int | None:
+        """The candidate rank of the nearest square named around `at`, this sentence or the next one either side."""
+        here = sentence_of(at)
+        best: tuple[tuple[int, int], int] | None = None
+        low, high = max(0, at - _RANK_EVIDENCE_WORDS), min(count, at + _RANK_EVIDENCE_WORDS + 1)
+        for other in range(low, high):
+            if not _SQUARE_WORD.fullmatch(norm(other)):
+                continue
+            apart = abs(sentence_of(other) - here)
+            rank = int(norm(other)[1])
+            if apart > 1 or rank not in candidates:
+                continue
+            # The same sentence first, then the nearest word.
+            key = (apart, abs(other - at))
+            if best is None or key < best[0]:
+                best = (key, rank)
+        return best[1] if best else None
 
     i = 0
     while i < count:
@@ -388,22 +472,49 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
 
         rank_word, _, rank_tail = word.partition("-")
         if rank_word in _ORDINALS and (rank_tail in {"rank", "ranks"} or norm(i + 1) in {"rank", "ranks"}):
-            rank = _ORDINALS[rank_word]
-            if side == "black":
-                rank = 9 - rank  # Black's seventh rank is the second rank on the board.
+            ordinal = _ORDINALS[rank_word]
+            # "Black's seventh rank" is the second rank on the board; "the seventh rank"
+            # next to a square on b7 is the seventh. Failing both, the narration's side.
+            # Checked in order of how plainly they say it: an owner right before the
+            # rank, a square on one of the two ranks nearby, an owner earlier in the
+            # sentence ("Black's rook on the second rank"), then the narration's side.
+            owner = owner_before(i, _POSSESSIVE_OWNERS, reach=2)
+            found = None
+            if owner is None and ordinal != 9 - ordinal:
+                found = rank_from_squares(i, (ordinal, 9 - ordinal))
+            if owner is None and found is None:
+                owner = owner_before(i, _POSSESSIVE_OWNERS, reach=6) or side
+            if found is not None:
+                rank = found
+            else:
+                rank = 9 - ordinal if owner == "black" else ordinal
             last = i if rank_tail else i + 1
             cues.append(_cue(start, items[last][2] + ARROW_HOLD_MS, _rank_squares(rank), "blue"))
             i = last + 1
             continue
         if rank_word == "back" and (rank_tail in {"rank", "ranks"} or norm(i + 1) in {"rank", "ranks"}):
             last = i if rank_tail else i + 1
-            cues.append(_cue(start, items[last][2] + ARROW_HOLD_MS, _rank_squares(1) + _rank_squares(8), "red"))
+            # One back rank, when the words say whose ("Black's back rank") or a square
+            # on it is named nearby ("Re1+ ... a check on the back rank"); both only
+            # when nothing does, as in a general checklist.
+            owner = owner_before(i, _POSSESSIVE_OWNERS, reach=2)
+            found = rank_from_squares(i, (1, 8)) if owner is None else None
+            if owner is None and found is None:
+                owner = owner_before(i, _POSSESSIVE_OWNERS, reach=6)
+            if owner is not None:
+                ranks = [8 if owner == "black" else 1]
+            else:
+                ranks = [found] if found is not None else [1, 8]
+            squares = [square for rank in ranks for square in _rank_squares(rank)]
+            cues.append(_cue(start, items[last][2] + ARROW_HOLD_MS, squares, "red"))
             i = last + 1
             continue
 
-        if word in _CASTLING_WORDS and norm(i + 1) in {"kingside", "queenside"}:
-            kingside = norm(i + 1) == "kingside"
-            back = "8" if side == "black" else "1"
+        if word in _CASTLING_WORDS and norm(i + 1) in {"kingside", "queenside", "short", "long"}:
+            kingside = norm(i + 1) in {"kingside", "short"}
+            # "Black castles kingside" is Black's king whichever side the course is for.
+            castler = owner_before(i, _SUBJECT_OWNERS) or side
+            back = "8" if castler == "black" else "1"
             files = ("g", "f") if kingside else ("c", "d")
             squares = [f"{file}{back}" for file in files]
             cues.append(_cue(start, items[i + 1][2] + ARROW_HOLD_MS, squares, "gold"))
