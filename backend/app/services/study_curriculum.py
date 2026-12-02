@@ -330,7 +330,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
         color="both",
         structure_name="Defensive Technique & Composure",
         level="1600-2200",
-        tabiya_fen="r2q1rk1/pp3ppp/2n1b3/3pP3/3P2b1/2N2N2/PP2BPPP/R1BQ1RK1 b - -",
+        tabiya_fen="r1b2rk1/ppp2ppp/3bpn2/3p3q/3PP3/8/PPP1NPPP/RNBQ1RK1 w - -",
         tabiya_label="Under pressure: defend actively and trade attackers rather than collapsing passively",
         summary=(
             "A single mistake rarely loses a 1700-2000 rapid game on the spot; the follow-up "
@@ -401,7 +401,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
         color="both",
         structure_name="Practical Endgame Conversion",
         level="1600-2100",
-        tabiya_fen="8/5pk1/6p1/3P3p/8/5P2/4R1PP/6K1 w - -",
+        tabiya_fen="2r5/5pk1/6p1/3P3p/8/5P2/4R1PP/6K1 w - -",
         tabiya_label="Rook endgame: activate your king and place your rook behind the passed pawn",
         summary=(
             "You do not need encyclopedic study-composer endgames to reach 2000. Mastering "
@@ -1131,7 +1131,7 @@ PLAYBOOKS: tuple[MasterPlaybook, ...] = (
         color="white",
         structure_name="Carlsbad / Caro-Kann Formation (Flores Rios Family 1)",
         level="1600-2200",
-        tabiya_fen="rnbqkbnr/pp2pppp/8/3p4/3P4/8/PP3PPP/RNBQKBNR w KQkq -",
+        tabiya_fen="rnbqkbnr/pp2pppp/8/3p4/3P4/8/PPP2PPP/RNBQKBNR w KQkq -",
         tabiya_label="Exchange Caro-Kann (1.e4 c6 2.d4 d5 3.exd5 cxd5): play 4.Bd3! for the reversed Carlsbad plan",
         summary=(
             "The Caro-Kann Exchange (3.exd5 cxd5 4.Bd3) looks quiet, which is why players "

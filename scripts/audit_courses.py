@@ -5,12 +5,19 @@ Runs two complementary checks across every built-in course and playbook:
 1. Structural & chess-fact checks via python-chess:
    - Move legality, PGN parsing, comment coverage, em-dash bans.
    - Playbook tabiya FEN legality, course_preset_id/course_chapters validity, color alignment.
+   - Tabiya material: two bishops on one square colour, more promoted pieces than missing
+     pawns allow, or a "<piece> endgame" label on a board where one side lacks that piece.
+   - Course chapter start FENs are legal positions.
    - Arrow ([%cal]) and highlight ([%csl]) coordinate validity.
    - Piece-on-square prose claims ("knight on c6", "bishop on b5", etc.) verified against
      the actual board state immediately before and after each move.
 2. Stockfish 19 WASM engine check (via scripts/engine/audit_courses_sf19.mjs):
    - Evaluates every unique position before and after every player move (`side == "you"`).
    - Flags recommended moves with centipawn loss above threshold or missed/allowed mates.
+   - Flags opponent blunders from a still-open position that nothing explains. A course may
+     show a bad move on purpose (a trap, a gambit, a sideline to refute), so a blunder is
+     reported only when the player's reply that punishes it carries no comment.
+   - Flags an opening playbook whose tabiya is already lost for the playbook's own side.
 """
 
 from __future__ import annotations
@@ -63,6 +70,47 @@ HYPOTHETICAL_PREFIX_RE = re.compile(
 
 SQUARE_RE = re.compile(r"^[a-h][1-8]$")
 
+STARTING_COUNTS = {chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 2, chess.QUEEN: 1}
+ENDGAME_LABEL_RE = re.compile(r"\b(pawn|knight|bishop|rook|queen)\s+endgame", re.IGNORECASE)
+# An opening tabiya already this bad for the side the playbook teaches is a wrong position.
+OPENING_TABIYA_FLOOR_CP = -80
+# An opponent move losing this much from a position not yet decided is a blunder.
+OPPONENT_BLUNDER_CP = 200
+DECIDED_CP = 300
+
+
+def material_issues(board: chess.Board) -> list[str]:
+    """What about the pieces on this board no game could have produced, or almost none."""
+    problems = []
+    for color in (chess.WHITE, chess.BLACK):
+        name = "White" if color == chess.WHITE else "Black"
+        bishops = board.pieces(chess.BISHOP, color)
+        light = sum(1 for sq in bishops if (chess.square_file(sq) + chess.square_rank(sq)) % 2 == 1)
+        dark = len(bishops) - light
+        if light > 1 or dark > 1:
+            # Possible only by promoting to a bishop: in a study position it is a typo.
+            problems.append(f"{name} has two bishops on {'light' if light > 1 else 'dark'} squares")
+        promoted = sum(
+            max(0, len(board.pieces(piece, color)) - start) for piece, start in STARTING_COUNTS.items()
+        )
+        missing_pawns = 8 - len(board.pieces(chess.PAWN, color))
+        if promoted > missing_pawns:
+            problems.append(f"{name} has {promoted} extra pieces but only {missing_pawns} pawns gone")
+    return problems
+
+
+def label_material_issues(board: chess.Board, label: str) -> list[str]:
+    """A "rook endgame" label on a board where a side has no rook, and so on."""
+    problems = []
+    for match in ENDGAME_LABEL_RE.finditer(label):
+        piece = PIECE_WORD_TO_TYPE[match.group(1).lower()]
+        for color in (chess.WHITE, chess.BLACK):
+            if not board.pieces(piece, color):
+                problems.append(
+                    f"label says '{match.group(0)}' but {'White' if color else 'Black'} has no {match.group(1).lower()}"
+                )
+    return problems
+
 
 def eval_to_mover_cp(info: dict[str, Any] | None, mover_is_white: bool) -> int | None:
     if not info or info.get("error"):
@@ -111,6 +159,11 @@ def check_playbooks() -> list[dict[str, Any]]:
                 board = chess.Board(pb.tabiya_fen)
                 if not board.is_valid():
                     issues.append({"kind": "invalid_fen", "scope": f"playbook:{pb.id}", "detail": pb.tabiya_fen})
+                for problem in material_issues(board):
+                    issues.append({"kind": "impossible_material", "scope": f"playbook:{pb.id}", "detail": problem})
+                label = f"{pb.tabiya_label or ''} {pb.structure_name or ''}"
+                for problem in label_material_issues(board, label):
+                    issues.append({"kind": "label_material", "scope": f"playbook:{pb.id}", "detail": problem})
             except Exception as exc:
                 issues.append({"kind": "invalid_fen", "scope": f"playbook:{pb.id}", "detail": str(exc)})
 
@@ -142,8 +195,11 @@ def check_playbooks() -> list[dict[str, Any]]:
     return issues
 
 
-def collect_courses_and_fact_checks() -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+def collect_courses_and_fact_checks() -> tuple[
+    list[dict[str, Any]], list[dict[str, Any]], list[str], list[dict[str, Any]]
+]:
     moves_to_eval: list[dict[str, Any]] = []
+    opponent_moves: list[dict[str, Any]] = []
     fact_issues: list[dict[str, Any]] = []
     fens_needed: set[str] = set()
 
@@ -154,6 +210,11 @@ def collect_courses_and_fact_checks() -> tuple[list[dict[str, Any]], list[dict[s
 
         chapters = parse_pgn_chapters(preset["pgn"], color)
         for ch_idx, ch in enumerate(chapters, start=1):
+            start_board = chess.Board(ch["start_fen"])
+            if not start_board.is_valid():
+                fact_issues.append({"kind": "invalid_start_fen", "scope": f"{cid} / ch{ch_idx}", "detail": ch["start_fen"]})
+            for problem in material_issues(start_board):
+                fact_issues.append({"kind": "impossible_material", "scope": f"{cid} / ch{ch_idx}", "detail": problem})
             for line_idx, line in enumerate(ch["lines"], start=1):
                 loc_base = f"{cid} / ch{ch_idx} ({ch['title']}) / line{line_idx} ({line['title']})"
                 for m_idx, mv in enumerate(line["moves"]):
@@ -209,6 +270,27 @@ def collect_courses_and_fact_checks() -> tuple[list[dict[str, Any]], list[dict[s
                                     }
                                 )
 
+                    if side == "opponent":
+                        reply = line["moves"][m_idx + 1] if m_idx + 1 < len(line["moves"]) else None
+                        fens_needed.add(fen_before)
+                        fens_needed.add(fen_after)
+                        opponent_moves.append(
+                            {
+                                "course_id": cid,
+                                "chapter": ch_idx,
+                                "line_title": line["title"],
+                                "ply": m_idx + 1,
+                                "san": san,
+                                "uci": uci,
+                                "fen_before": fen_before,
+                                "fen_after": fen_after,
+                                "mover_is_white": board_before.turn == chess.WHITE,
+                                "reply_san": reply["san"] if reply else None,
+                                # The lesson that names the blunder: its own comment or the punishing reply's.
+                                "explained": bool(comment or (reply and reply.get("comment"))),
+                            }
+                        )
+
                     if side == "you":
                         fens_needed.add(fen_before)
                         fens_needed.add(fen_after)
@@ -228,7 +310,14 @@ def collect_courses_and_fact_checks() -> tuple[list[dict[str, Any]], list[dict[s
                             }
                         )
 
-    return moves_to_eval, fact_issues, sorted(fens_needed)
+    for pb in PLAYBOOKS:
+        if pb.tabiya_fen:
+            try:
+                fens_needed.add(chess.Board(pb.tabiya_fen).fen())
+            except ValueError:
+                pass
+
+    return moves_to_eval, fact_issues, sorted(fens_needed), opponent_moves
 
 
 def run_sf19_batch(
@@ -285,7 +374,7 @@ def main() -> int:
 
     t0 = time.monotonic()
     pb_issues = check_playbooks()
-    moves_to_eval, fact_issues, unique_fens = collect_courses_and_fact_checks()
+    moves_to_eval, fact_issues, unique_fens, opponent_moves = collect_courses_and_fact_checks()
 
     print(
         f"Auditing {len(BUILTIN_COURSE_PRESETS)} courses ({len(moves_to_eval)} player moves, "
@@ -331,6 +420,36 @@ def main() -> int:
                     }
                 )
         engine_flags.sort(key=lambda r: (-r["cp_loss"], r["course_id"], r["chapter"], r["ply"]))
+
+        # Bad opponent moves are allowed: traps, gambits and sidelines are the lesson.
+        # What is not allowed is one nobody explains, in a position still in the balance.
+        for item in opponent_moves:
+            before = evals.get(item["fen_before"])
+            after = evals.get(item["fen_after"])
+            if item["explained"] or not before or not after or before.get("bestMoveUci") == item["uci"]:
+                continue
+            best_cp = eval_to_mover_cp(before, item["mover_is_white"])
+            after_cp = eval_to_mover_cp(after, item["mover_is_white"])
+            if best_cp is None or after_cp is None or abs(best_cp) >= DECIDED_CP:
+                continue
+            if best_cp - after_cp >= OPPONENT_BLUNDER_CP:
+                fact_issues.append({
+                    "kind": "unexplained_opponent_blunder",
+                    "scope": f"{item['course_id']} / ch{item['chapter']} ({item['line_title']}) / ply{item['ply']} {item['san']}",
+                    "detail": f"loses {best_cp - after_cp} cp ({best_cp:+d} -> {after_cp:+d}); reply {item['reply_san']} has no comment",
+                })
+
+        for pb in PLAYBOOKS:
+            if not pb.tabiya_fen or pb.category != "opening" or pb.color not in ("white", "black"):
+                continue
+            info = evals.get(chess.Board(pb.tabiya_fen).fen())
+            cp = eval_to_mover_cp(info, pb.color == "white")
+            if cp is not None and cp < OPENING_TABIYA_FLOOR_CP:
+                pb_issues.append({
+                    "kind": "lost_tabiya",
+                    "scope": f"playbook:{pb.id}",
+                    "detail": f"{cp:+d} cp for {pb.color} before the lesson starts: {pb.tabiya_fen}",
+                })
 
     report = {
         "courses": len(BUILTIN_COURSE_PRESETS),

@@ -47,6 +47,35 @@ def test_all_playbook_tabiya_fens_are_valid_and_match_color() -> None:
                 ), f"{pb.id} color is {pb.color} but FEN turn is {'white' if board.turn else 'black'}"
 
 
+def test_every_tabiya_holds_material_a_real_game_could_reach() -> None:
+    """Three tabiyas were typos: a missing c-pawn, two light-squared bishops, a rook endgame with one rook.
+
+    Each read as a real position on the board and only an engine or a careful eye caught
+    them. `make course-audit` checks the same, plus the engine's view of each opening tabiya.
+    """
+    for pb in PLAYBOOKS:
+        if not pb.tabiya_fen:
+            continue
+        board = chess.Board(f"{pb.tabiya_fen} 0 1")
+        for color in (chess.WHITE, chess.BLACK):
+            shades = [
+                (chess.square_file(sq) + chess.square_rank(sq)) % 2
+                for sq in board.pieces(chess.BISHOP, color)
+            ]
+            assert len(shades) == len(set(shades)), f"{pb.id}: two bishops on one square colour"
+        label = f"{pb.tabiya_label or ''} {pb.structure_name or ''}".lower()
+        for word, piece in (("rook", chess.ROOK), ("queen", chess.QUEEN), ("bishop", chess.BISHOP),
+                            ("knight", chess.KNIGHT)):
+            if f"{word} endgame" in label:
+                assert board.pieces(piece, chess.WHITE) and board.pieces(piece, chess.BLACK), (
+                    f"{pb.id}: labelled a {word} endgame without a {word} on each side"
+                )
+        if pb.category == "opening":
+            # Opening tabiyas come straight from move one: every pawn is accounted for.
+            for color in (chess.WHITE, chess.BLACK):
+                assert len(board.pieces(chess.PAWN, color)) >= 6, f"{pb.id}: pawns missing from an opening"
+
+
 def test_all_playbooks_reference_their_matching_course_presets() -> None:
     actual = {playbook.id: playbook.course_preset_id for playbook in PLAYBOOKS}
     assert actual == {
