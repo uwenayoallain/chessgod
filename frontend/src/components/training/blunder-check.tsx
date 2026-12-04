@@ -32,6 +32,7 @@ import type {
   TrainingReward,
 } from '@/lib/training/types'
 import { useAppStore } from '@/store/app-store'
+import { useReviewBoard } from '@/store/review-board'
 import { useTrainingStore } from '@/store/training-store'
 
 type Phase = 'idle' | 'loading' | 'asking' | 'answered' | 'done' | 'empty' | 'error'
@@ -171,6 +172,7 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
   const [lesson, setLesson] = useState<{ correct: boolean; text: string } | null>(null)
   const rootId = useRef<string | null>(null)
   const runId = useRef('')
+  const startRequest = useRef<AbortController | null>(null)
   // The side the running set was started on; switching mid-set is not offered.
   const runMode = useRef<BlunderMode>(mode)
 
@@ -220,6 +222,9 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
   }
 
   async function start() {
+    startRequest.current?.abort()
+    const request = new AbortController()
+    startRequest.current = request
     endSession()
     onBegin?.()
     runMode.current = mode
@@ -228,8 +233,9 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
     try {
       const response = await api.get<{ questions: (ThreatQuestion & PunishQuestion)[] }>(
         chosen.get,
-        { params: { username } },
+        { params: { username }, signal: request.signal },
       )
+      if (request.signal.aborted) return
       if (!response.data.questions.length) {
         setPhase('empty')
         return
@@ -242,7 +248,9 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
       setDrillSolving(true)
       ask(list, 0)
     } catch {
-      setPhase('error')
+      if (!request.signal.aborted) setPhase('error')
+    } finally {
+      if (startRequest.current === request) startRequest.current = null
     }
   }
 
@@ -262,6 +270,7 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
   // A course session taking the board ends the set.
   useEffect(() => {
     if (session && (phase === 'asking' || phase === 'answered')) {
+      runId.current = ''
       setPhase('idle')
       setDrillSolving(false)
       setTrainerArrows([])
@@ -271,6 +280,8 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
 
   useEffect(
     () => () => {
+      startRequest.current?.abort()
+      runId.current = ''
       setDrillSolving(false)
       setTrainerArrows([])
     },
@@ -280,10 +291,14 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
   // The answer: the first move made from the position.
   useEffect(() => {
     if (phase !== 'asking' || !question) return
-    const node = useAppStore.getState().nodes[currentNodeId]
+    const { nodes, treeEpoch } = useAppStore.getState()
+    const node = nodes[currentNodeId]
     if (!node?.uci || node.parentId !== rootId.current) return
     const played = node.san ?? node.uci
     const running = MODES[runMode.current]
+    const run = runId.current
+    const stillActive = () =>
+      runId.current === run && useAppStore.getState().treeEpoch === treeEpoch
     setPhase('answered')
     void api
       .post<ThreatAnswer & PunishAnswer>(running.post, {
@@ -291,12 +306,14 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
         position_id: question.position_id,
         played_uci: node.uci,
         hinted: hintLevel.current,
-        request_id: `${runId.current}:${question.position_id}`,
+        request_id: `${run}:${question.position_id}`,
         tz: browserTimeZone(),
         goal: readDailyGoal(),
       })
       .then((response) => {
         const answer = running.score(response.data, played)
+        void applyReward(answer, running.rewardTitle(answer.correct))
+        if (!stillActive()) return
         setResults((list) => [...list, answer.correct])
         if (answer.correct) setSpotted((value) => value + 1)
         else {
@@ -316,11 +333,12 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
         }
         play(answer.correct ? 'right' : 'wrong')
         setLesson({ correct: answer.correct, text: answer.lesson })
-        void applyReward(answer, running.rewardTitle(answer.correct))
       })
-      .catch(() =>
-        setLesson({ correct: false, text: "Couldn't score that answer. Go on to the next one." }),
-      )
+      .catch(() => {
+        if (stillActive()) {
+          setLesson({ correct: false, text: "Couldn't score that answer. Go on to the next one." })
+        }
+      })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new move is an answer
   }, [currentNodeId])
 
@@ -430,7 +448,14 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
         <Button onClick={() => void start()} type="button" variant="primary">
           <RotateCcw size={14} /> Another {questions.length}
         </Button>
-        <Button onClick={() => setPhase('idle')} type="button" variant="ghost">
+        <Button
+          onClick={() => {
+            useReviewBoard.getState().hide()
+            setPhase('idle')
+          }}
+          type="button"
+          variant="ghost"
+        >
           Back
         </Button>
       </section>

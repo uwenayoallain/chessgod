@@ -183,6 +183,7 @@ type AppState = {
   // opening or a cleared board). Anything that owns the current line (a
   // sparring game) compares it to know its line is gone.
   treeEpoch: number
+  treeWasCleared: boolean
 
   setUsername: (username: string) => void
   clearUsername: () => void
@@ -300,6 +301,7 @@ export const useAppStore = create<AppState>((set, get) => {
     speechHighlights: [],
     speechArrows: [],
     treeEpoch: 0,
+    treeWasCleared: true,
     ...initialCompat,
 
     setUsername: (username) => {
@@ -322,6 +324,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const compat = deriveCompat(nodes, ROOT_ID, [])
       set((state) => ({
         treeEpoch: state.treeEpoch + 1,
+        treeWasCleared: false,
         nodes,
         currentNodeId: ROOT_ID,
         mainLine: [],
@@ -416,6 +419,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       set((state) => ({
         treeEpoch: state.treeEpoch + 1,
+        treeWasCleared: false,
         nodes: newNodes,
         currentNodeId: targetNodeId,
         mainLine: newMainLine,
@@ -474,6 +478,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
       set((state) => ({
         treeEpoch: state.treeEpoch + 1,
+        treeWasCleared: true,
         nodes: newNodes,
         currentNodeId: ROOT_ID,
         mainLine: [],

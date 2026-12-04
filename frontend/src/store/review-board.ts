@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useLayoutEffect } from 'react'
 import { create } from 'zustand'
 
 import { useAppStore } from '@/store/app-store'
@@ -30,9 +30,11 @@ export const useReviewBoard = create<ReviewBoardState>((set) => ({
 
 type BoardSignals = {
   treeEpoch: number
+  treeWasCleared: boolean
   currentNodeId: string
   drillSolving: boolean
   trainerArrows: readonly unknown[]
+  trainerHighlights: readonly unknown[]
   hintSquare: string | null
 }
 
@@ -40,23 +42,31 @@ type BoardSignals = {
  * True when the board's own state changed in a way only something that
  * needs the board does: a new line or position (a trainer starting, a row
  * loading its position), a move played on it, a question being asked, or
- * arrows or a hint placed for the reader. Clearing arrows or a hint is not.
+ * marks or a hint placed for the reader. Clearing the tree or its marks
+ * leaves the board's visibility as it is.
  */
 export function boardDriven(prev: BoardSignals, next: BoardSignals): boolean {
-  if (next.treeEpoch !== prev.treeEpoch) return true
+  if (next.treeEpoch !== prev.treeEpoch) return !next.treeWasCleared
   if (next.currentNodeId !== prev.currentNodeId) return true
   if (next.drillSolving && !prev.drillSolving) return true
   if (next.trainerArrows.length > 0 && next.trainerArrows !== prev.trainerArrows) return true
+  if (next.trainerHighlights.length > 0 && next.trainerHighlights !== prev.trainerHighlights)
+    return true
   if (next.hintSquare != null && next.hintSquare !== prev.hintSquare) return true
   return false
 }
 
 /** While `active` (the Review tab is showing), bring the board back when anything drives it. */
 export function useReviewBoardDemand(active: boolean) {
-  useEffect(() => {
+  // Subscribe before a newly mounted trainer loads its first position.
+  useLayoutEffect(() => {
     if (!active) return
-    return useAppStore.subscribe((next, prev) => {
+    const unsubscribe = useAppStore.subscribe((next, prev) => {
       if (boardDriven(prev, next)) useReviewBoard.getState().show()
     })
+    return () => {
+      unsubscribe()
+      useReviewBoard.getState().hide()
+    }
   }, [active])
 }

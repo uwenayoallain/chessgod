@@ -31,6 +31,7 @@ import {
 } from '@/lib/drills/session-summary'
 import { getLessonAvailability, readyCountInView } from '@/lib/lesson-availability'
 import { useAppStore } from '@/store/app-store'
+import { useReviewBoard } from '@/store/review-board'
 
 const TRAINED_TODAY_KEY = 'chessgod.drills.trainedToday'
 
@@ -206,6 +207,7 @@ function ScopedImprovementTrainer({
     setSessionActive(false)
     setStatus('idle')
     clearLoadedLine()
+    useReviewBoard.getState().hide()
   }
 
   function nextCard() {

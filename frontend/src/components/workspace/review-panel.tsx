@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 
 import { PageBoundary } from '@/components/ui/page-boundary'
@@ -428,15 +428,21 @@ export const ReviewPanel = memo(function ReviewPanel({
     reference: readStoredPage('reference'),
   }))
 
-  function chooseView(next: ReviewView) {
-    setView(next)
-    safeSetItem(VIEW_STORAGE, next)
-  }
+  const pages = PAGES.filter((page) => page.view === view)
+  const active = pages.find((page) => page.id === pageByView[view]) ?? pages[0]
 
-  function choosePage(home: ReviewView, id: string) {
-    setPageByView((previous) => ({ ...previous, [home]: id }))
-    safeSetItem(PAGE_STORAGE + home, id)
-  }
+  const navigate = useCallback(
+    (home: ReviewView, id?: string) => {
+      if (home !== view || (id && id !== active.id)) useReviewBoard.getState().hide()
+      setView(home)
+      safeSetItem(VIEW_STORAGE, home)
+      if (id) {
+        setPageByView((previous) => ({ ...previous, [home]: id }))
+        safeSetItem(PAGE_STORAGE + home, id)
+      }
+    },
+    [active.id, view],
+  )
 
   // Links to a page ("Go" on a quest, "last week" on the Today card, the
   // header's training chip) land here: switch to its view and make it the page
@@ -445,13 +451,10 @@ export const ReviewPanel = memo(function ReviewPanel({
     function onReveal(event: Event) {
       const id = (event as CustomEvent<string>).detail
       const home = SECTION_VIEWS[id]
-      if (!home) return
-      chooseView(home)
-      choosePage(home, id)
+      if (home) navigate(home, id)
     }
     function onOpenToday() {
-      chooseView('train')
-      choosePage('train', 'review-today')
+      navigate('train', 'review-today')
     }
     window.addEventListener(OPEN_SECTION_EVENT, onReveal)
     window.addEventListener(OPEN_TODAY_EVENT, onOpenToday)
@@ -459,24 +462,7 @@ export const ReviewPanel = memo(function ReviewPanel({
       window.removeEventListener(OPEN_SECTION_EVENT, onReveal)
       window.removeEventListener(OPEN_TODAY_EVENT, onOpenToday)
     }
-  }, [])
-
-  const pages = PAGES.filter((page) => page.view === view)
-  const active = pages.find((page) => page.id === pageByView[view]) ?? pages[0]
-
-  // A page picked by hand starts with the phone's board folded away; a page
-  // that drives the board brings it back as it mounts. Done here, before the
-  // render, rather than in an effect: the new page's own effects run first
-  // and an effect here would fold the board a trainer had just asked for.
-  function pickView(next: ReviewView) {
-    if (next !== view) useReviewBoard.getState().hide()
-    chooseView(next)
-  }
-
-  function pickPage(id: string) {
-    if (id !== active.id) useReviewBoard.getState().hide()
-    choosePage(view, id)
-  }
+  }, [navigate])
 
   return (
     <div className="theory-stack">
@@ -487,7 +473,7 @@ export const ReviewPanel = memo(function ReviewPanel({
               aria-pressed={view === item.key}
               className={`review-views__button${view === item.key ? ' review-views__button--active' : ''}`}
               key={item.key}
-              onClick={() => pickView(item.key)}
+              onClick={() => navigate(item.key)}
               type="button"
             >
               {item.label}
@@ -515,7 +501,7 @@ export const ReviewPanel = memo(function ReviewPanel({
             aria-pressed={page.id === active.id}
             className={`review-pages__chip${page.id === active.id ? ' review-pages__chip--active' : ''}`}
             key={page.id}
-            onClick={() => pickPage(page.id)}
+            onClick={() => navigate(view, page.id)}
             type="button"
           >
             {page.label}

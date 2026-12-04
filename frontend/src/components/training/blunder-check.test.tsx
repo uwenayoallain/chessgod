@@ -66,6 +66,14 @@ function question(id: number) {
   }
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
+
 function play(san: string) {
   const board = new Chess(
     `${useAppStore.getState().currentFen.split(' ').slice(0, 4).join(' ')} 0 1`,
@@ -100,6 +108,29 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
 })
+
+it.each([
+  { Trainer: BlunderCheck, button: 'Start Blunder Check', endpoint: '/api/training/threats' },
+  { Trainer: OpeningRush, button: 'Start the Rush', endpoint: '/api/training/rush' },
+])(
+  'leaves the board alone when leaving while $button loads',
+  async ({ Trainer, button, endpoint }) => {
+    const response = deferred<{ data: { questions: ReturnType<typeof question>[] } }>()
+    get.mockReturnValueOnce(response.promise)
+    const { unmount } = render(<Trainer username="tester" />)
+    const { treeEpoch } = useAppStore.getState()
+
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    const request = get.mock.calls.find(([url]) => url === endpoint)?.[1]
+    expect(request.signal.aborted).toBe(false)
+    unmount()
+    expect(request.signal.aborted).toBe(true)
+
+    await act(async () => response.resolve({ data: { questions: [question(1)] } }))
+    expect(useAppStore.getState().treeEpoch).toBe(treeEpoch)
+    expect(useAppStore.getState().drillSolving).toBe(false)
+  },
+)
 
 describe('Punish it', () => {
   it('plays a set through: asks, scores on the server, and ends on the result', async () => {
@@ -148,6 +179,22 @@ describe('Punish it', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start Punish it' }))
     await screen.findByText(/Find your move\./)
     expect(threatsOverviewSpy).toHaveBeenLastCalledWith('tester', { enabled: false })
+  })
+
+  it('does not return to the question or draw the answer after leaving', async () => {
+    const response = deferred<{ data: { correct: boolean; answer_uci: string } }>()
+    post.mockReturnValueOnce(response.promise)
+    const { unmount } = render(<BlunderCheck username="tester" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Their mistakes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Start Punish it' }))
+    await screen.findByText(/Find your move\./)
+    play('Kg2')
+    unmount()
+    const { currentNodeId } = useAppStore.getState()
+
+    await act(async () => response.resolve({ data: { correct: false, answer_uci: 'h6c1' } }))
+    expect(useAppStore.getState().currentNodeId).toBe(currentNodeId)
+    expect(useAppStore.getState().trainerArrows).toEqual([])
   })
 })
 
@@ -374,16 +421,9 @@ describe('OpeningCourse EngineCheck', () => {
   })
 })
 
-describe('HabitsCard timer cleanup', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
-  it('clears the pending showMoment timeout when unmounted', async () => {
-    vi.useFakeTimers()
-    const momentFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -'
-    get.mockResolvedValue({ data: { id: 42 } })
-
+describe('HabitsCard game review', () => {
+  const momentFen = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -'
+  function renderHabits(onOpenGame: () => void) {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     })
@@ -416,32 +456,45 @@ describe('HabitsCard timer cleanup', () => {
             ply: 5,
             habit: 'missed_punishment',
             san: 'd3',
-            better_san: 'Nxe5',
+            better_san: 'Nf3',
             loss_cp: 200,
             fen: momentFen,
           },
         ],
       },
     })
-    const onOpenGame = vi.fn()
-    const { unmount } = render(
+    const result = render(
       <QueryClientProvider client={client}>
         <HabitsCard onOpenGame={onOpenGame} username="tester" />
       </QueryClientProvider>,
     )
 
-    const momentButton = screen.getByRole('button', { name: /d3/i })
-    await act(async () => {
-      fireEvent.click(momentButton)
-      await Promise.resolve()
-    })
-    expect(onOpenGame).toHaveBeenCalledOnce()
+    return { ...result, client, momentButton: screen.getByRole('button', { name: /d3/i }) }
+  }
 
-    unmount()
-    act(() => {
-      vi.advanceTimersByTime(200)
+  it('lands on the selected moment even when opening the game unmounts Habits', async () => {
+    get.mockResolvedValueOnce({ data: { id: 42 } })
+    const onOpenGame = vi.fn(() => {
+      useAppStore.getState().loadPosition(STARTING_FEN)
+      unmount()
     })
-    expect(useAppStore.getState().trainerArrows).toEqual([])
+    const { client, momentButton, unmount } = renderHabits(onOpenGame)
+    await act(async () => fireEvent.click(momentButton))
+    expect(onOpenGame).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().currentFen).toBe(momentFen)
+    expect(useAppStore.getState().trainerArrows).toHaveLength(2)
+    client.clear()
+  })
+
+  it('does not open Explore if the user leaves before the game arrives', async () => {
+    const response = deferred<{ data: { id: number } }>()
+    get.mockReturnValueOnce(response.promise)
+    const onOpenGame = vi.fn()
+    const { client, momentButton, unmount } = renderHabits(onOpenGame)
+    fireEvent.click(momentButton)
+    unmount()
+    await act(async () => response.resolve({ data: { id: 42 } }))
+    expect(onOpenGame).not.toHaveBeenCalled()
     client.clear()
   })
 })

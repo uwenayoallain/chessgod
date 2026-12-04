@@ -11286,7 +11286,6 @@ summary {
 
 /* Small targets grow an invisible hit area, so rows keep their height. */
 @media (pointer: coarse) {
-  .review-pages__chip,
   .today-card__goal-option,
   .today-card__more > summary,
   .scoresheet__result,
@@ -11296,7 +11295,6 @@ summary {
     position: relative;
   }
 
-  .review-pages__chip::before,
   .today-card__goal-option::before,
   .today-card__more > summary::before,
   .scoresheet__result::before,
@@ -11522,7 +11520,12 @@ summary {
 
 @media screen and (max-width: 900px) {
   .workspace[data-active-tab='review'][data-board='hidden'] .workspace__board-shell {
-    display: none;
+    /* Piece animations still measure their squares when a trainer changes
+       position during a fold. Keep square geometry inside a zero-height shell. */
+    height: 0;
+    overflow: clip;
+    visibility: hidden;
+    border: 0;
   }
 
   /* It fades in rather than appearing in one frame, and folding it away is
@@ -11547,11 +11550,11 @@ summary {
   }
 
   .review-views__board {
-    position: relative;
     display: inline-flex;
+    flex: none;
     align-items: center;
     gap: 6px;
-    min-height: 36px;
+    min-height: 44px;
     margin-left: auto;
     padding: 0 12px;
     border: 1px solid var(--border);
@@ -11569,13 +11572,6 @@ summary {
       transform 160ms var(--ease-out);
   }
 
-  /* 44px to the finger, 36px to the eye. */
-  .review-views__board::before {
-    content: '';
-    position: absolute;
-    inset: -4px 0;
-  }
-
   .review-views__board[aria-expanded='true'] {
     border-color: var(--accent);
     color: var(--accent-text);
@@ -11591,6 +11587,79 @@ summary {
 
   .review-views__board:active {
     transform: scale(0.97);
+  }
+}
+
+@media screen and (max-width: 480px) {
+  .review-views {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+
+  .review-views__switch {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .review-views__button {
+    flex: 1;
+    min-height: 44px;
+    padding-inline: clamp(4px, 2vw, 10px);
+  }
+
+  .review-pages__chip {
+    min-height: 44px;
+  }
+
+  .study-trainer__head {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .study-trainer__head .button,
+  .study-trainer__head .study-trainer__autoread {
+    flex: none;
+  }
+
+  .study-fix-row__actions,
+  .study-line__actions,
+  .study-trainer__stepper {
+    flex-wrap: wrap;
+  }
+
+  .deviation-table td:nth-child(4) {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+
+@media screen and (max-width: 900px) and (pointer: coarse) {
+  .workspace[data-active-tab='review']
+    .workspace-sidebar__body
+    :is(.button, .workspace-tabs__button),
+  .review-views__button,
+  .review-pages__chip,
+  .course-tabs__tab,
+  .course-session__back,
+  .line-trainer__restart,
+  .study-tabs__btn,
+  .study-chip-btn,
+  .study-block__toggle,
+  .study-trainer__autoread,
+  .study-trainer__marks,
+  .study-trainer__step {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .study-chip-btn,
+  .study-trainer__step {
+    min-width: 44px;
+  }
+
+  .rating-goal__stepper button {
+    width: 44px;
+    height: 44px;
   }
 }
 

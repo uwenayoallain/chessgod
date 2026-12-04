@@ -24,6 +24,7 @@ import {
 } from '@/lib/training/course'
 import type { LineReviewResponse, Repertoire, RepertoireLine } from '@/lib/training/types'
 import { useEngineStore } from '@/store/engine-store'
+import { useReviewBoard } from '@/store/review-board'
 import { useTrainingStore } from '@/store/training-store'
 import { plural } from '@/lib/plural'
 
@@ -341,7 +342,10 @@ export function OpeningCourse({
   const startSession = useTrainingStore((state) => state.startSession)
   const advanceSession = useTrainingStore((state) => state.advanceSession)
   const switchMode = useTrainingStore((state) => state.switchMode)
-  const endSession = useTrainingStore((state) => state.endSession)
+  function endSession() {
+    useTrainingStore.getState().endSession()
+    useReviewBoard.getState().hide()
+  }
   const [finished, setFinished] = useState<{
     key: string
     result: LineReviewResponse | null

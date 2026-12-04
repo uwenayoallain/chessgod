@@ -61,6 +61,7 @@ export function OpeningRush({ username, onBegin }: { username: string; onBegin?:
   const endsAt = useRef(0)
   const locked = useRef(false)
   const runId = useRef('')
+  const startRequest = useRef<AbortController | null>(null)
   // The clock and a last wrong answer can both end a run in the same tick.
   const finishing = useRef(false)
   const pauseTimer = useRef<number | null>(null)
@@ -95,6 +96,9 @@ export function OpeningRush({ username, onBegin }: { username: string; onBegin?:
   }
 
   async function start() {
+    startRequest.current?.abort()
+    const request = new AbortController()
+    startRequest.current = request
     clearPauseTimer()
     endSession()
     onBegin?.()
@@ -102,7 +106,9 @@ export function OpeningRush({ username, onBegin }: { username: string; onBegin?:
     try {
       const response = await api.get<RushSet>('/api/training/rush', {
         params: { username, seed: Math.floor(Math.random() * 1_000_000) },
+        signal: request.signal,
       })
+      if (request.signal.aborted) return
       const next = response.data
       if (!next.questions.length) {
         setPhase('empty')
@@ -123,7 +129,9 @@ export function OpeningRush({ username, onBegin }: { username: string; onBegin?:
       setPhase('running')
       ask(next, 0)
     } catch {
-      setPhase('error')
+      if (!request.signal.aborted) setPhase('error')
+    } finally {
+      if (startRequest.current === request) startRequest.current = null
     }
   }
 
@@ -179,6 +187,7 @@ export function OpeningRush({ username, onBegin }: { username: string; onBegin?:
 
   useEffect(
     () => () => {
+      startRequest.current?.abort()
       clearPauseTimer()
       setDrillSolving(false)
       setTrainerArrows([])

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpen,
@@ -51,6 +51,7 @@ import type {
   StudyTrainMode,
 } from '@/lib/training/study-types'
 import { useAppStore } from '@/store/app-store'
+import { useReviewBoard } from '@/store/review-board'
 import { plural } from '@/lib/plural'
 
 const CATEGORY_LABELS: Record<MasterPlaybook['category'], string> = {
@@ -868,11 +869,18 @@ export function StudyGuide({
   const [browsing, setBrowsing] = useState<ReadonlySet<string>>(() => new Set())
   const [busyPreset, setBusyPreset] = useState<string | null>(null)
   const [courseError, setCourseError] = useState<{ presetId: string; message: string } | null>(null)
+  const lessonRequest = useRef<AbortController | null>(null)
   const { playOut } = useStartSparring(username, () => {})
   const lessonDetail = useStudyCourse(username, lesson?.courseId ?? null)
 
   // Nothing read from a playbook carries on past a change of tab or leaving Playbooks.
-  useEffect(() => stopSpeech, [])
+  useEffect(
+    () => () => {
+      lessonRequest.current?.abort()
+      stopSpeech()
+    },
+    [],
+  )
   useEffect(() => {
     stopSpeech()
   }, [view, categoryFilter, sideFilter])
@@ -928,12 +936,14 @@ export function StudyGuide({
 
   /** Starts a lesson from the playbook's own chapters of the course, adding the course first. */
   async function prepare(presetId: string, pick?: LessonPick, chapters?: number[]) {
-    if (busyPreset) return
+    if (lessonRequest.current) return
+    const request = new AbortController()
+    lessonRequest.current = request
     setBusyPreset(presetId)
     setCourseError(null)
     try {
       const course = await ensureCourse(presetId)
-      if (!pick) return
+      if (request.signal.aborted || !pick) return
       const { queue, mode } = pick(scopedLines(course, chapters))
       if (queue.length === 0) {
         setCourseError({ presetId, message: 'This course has no lines to train yet.' })
@@ -951,13 +961,21 @@ export function StudyGuide({
         chapters,
       })
     } catch (failure) {
+      if (request.signal.aborted) return
       setCourseError({
         presetId,
         message: getApiErrorMessage(failure, 'The course could not be opened.'),
       })
     } finally {
-      setBusyPreset(null)
+      lessonRequest.current = null
+      if (!request.signal.aborted) setBusyPreset(null)
     }
+  }
+
+  function closeTrainer() {
+    useReviewBoard.getState().hide()
+    setLesson(null)
+    setFixDrill(null)
   }
 
   function courseFor(playbook: MasterPlaybook): CourseLink | null {
@@ -1027,7 +1045,7 @@ export function StudyGuide({
           line={line}
           mode={lesson.mode}
           next={nextStep(lesson)}
-          onClose={() => setLesson(null)}
+          onClose={closeTrainer}
           onPlayOut={sendPlayOut}
           onPracticeAgain={() => setLesson({ ...lesson, mode: 'practice', run: lesson.run + 1 })}
           username={username}
@@ -1043,7 +1061,7 @@ export function StudyGuide({
           color={fixDrill.color}
           fixes={fixDrill.fixes}
           key={fixDrill.run}
-          onClose={() => setFixDrill(null)}
+          onClose={closeTrainer}
           onPlayOut={sendPlayOut}
           title={fixDrill.title}
         />

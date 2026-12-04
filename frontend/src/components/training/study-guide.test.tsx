@@ -27,6 +27,7 @@ import type {
 import { play } from '@/lib/sound'
 import { clearSpeechCache, getSpeechState, stopSpeech } from '@/lib/speech'
 import { useAppStore } from '@/store/app-store'
+import { useReviewBoard } from '@/store/review-board'
 
 const { get, post, del } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), del: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get, post, delete: del } }))
@@ -778,8 +779,30 @@ describe('StudyGuide', () => {
     expect(onBeginDrill).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(drawnArrows()).toEqual(['e2e4']))
 
+    act(() => useReviewBoard.getState().show())
     fireEvent.click(screen.getByRole('button', { name: /Back to Playbooks/ }))
     expect(await screen.findByText('Neutralizing the Scotch Game (Black)')).toBeTruthy()
+    expect(useReviewBoard.getState().open).toBe(false)
+  })
+
+  it('leaves the board alone if the user leaves while a Playbook lesson loads', async () => {
+    let resolveCourse!: (value: { data: StudyCourseDetail }) => void
+    const course = new Promise<{ data: StudyCourseDetail }>((resolve) => {
+      resolveCourse = resolve
+    })
+    post.mockImplementation((url: string) =>
+      url === '/api/study/courses/import' ? course : Promise.resolve({ data: narration }),
+    )
+    const onBeginDrill = vi.fn()
+    const { unmount } = renderGuide({ onBeginDrill })
+    fireEvent.click(await screen.findByRole('button', { name: 'Start learning' }))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/study/courses/import', expect.anything()),
+    )
+    unmount()
+
+    await act(async () => resolveCourse({ data: scotchCourse }))
+    expect(onBeginDrill).not.toHaveBeenCalled()
   })
 
   it('shows course progress on the card and starts Practice on the due lines', async () => {

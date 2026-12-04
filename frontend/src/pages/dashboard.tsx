@@ -275,8 +275,7 @@ function Workspace({ username }: { username: string }) {
     scroller.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' })
     // Only the moment it opens: a move played on an open board must not
     // pull the reader back up from the text under it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reviewBoardOpen])
+  }, [activeTab, reviewBoardOpen])
 
   useEffect(() => {
     writeDashboardLayout(getDashboardLayoutStorage(), {

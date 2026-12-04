@@ -52,17 +52,10 @@ export function HabitsCard({
   const jumpToFen = useAppStore((state) => state.jumpToFen)
   const setTrainerArrows = useAppStore((state) => state.setTrainerArrows)
   const [opening, setOpening] = useState<number | null>(null)
-  const momentTimer = useRef<number | null>(null)
+  const [openError, setOpenError] = useState(false)
+  const openRequest = useRef<AbortController | null>(null)
 
-  useEffect(
-    () => () => {
-      if (momentTimer.current !== null) {
-        window.clearTimeout(momentTimer.current)
-        momentTimer.current = null
-      }
-    },
-    [],
-  )
+  useEffect(() => () => openRequest.current?.abort(), [])
 
   if (query.error && !query.data) {
     return (
@@ -78,19 +71,29 @@ export function HabitsCard({
   const sitting = describeSitting(report)
   const last = report.last_game
 
-  async function showMoment(moment: HabitMoment) {
-    if (!last || !onOpenGame || !moment.fen) return
-    setOpening(moment.ply)
+  async function openGame(moment?: HabitMoment) {
+    if (!onOpenGame) return
+    openRequest.current?.abort()
+    const request = new AbortController()
+    openRequest.current = request
+    setOpening(moment?.ply ?? -1)
+    setOpenError(false)
     try {
-      const game = (await api.get<WorkspaceGame>(`/api/games/${last.game_id}`)).data
+      const { signal } = request
+      const game =
+        moment && last
+          ? (await api.get<WorkspaceGame>(`/api/games/${last.game_id}`, { signal })).data
+          : (
+              await api.get<PaginatedGames>('/api/games', {
+                params: { username, page: 1, per_page: 1 },
+                signal,
+              })
+            ).data.games[0]
+      if (signal.aborted || !game) return
       onOpenGame(game)
-      const fen = moment.fen
-      // The game loads on Explore first; then the board steps to the move.
-      if (momentTimer.current !== null) {
-        window.clearTimeout(momentTimer.current)
-      }
-      momentTimer.current = window.setTimeout(() => {
-        momentTimer.current = null
+      // The callback loads the replay synchronously before Explore renders.
+      if (moment?.fen) {
+        const { fen } = moment
         jumpToFen(fen)
         setTrainerArrows(
           [
@@ -99,22 +102,14 @@ export function HabitsCard({
           ],
           fen,
         )
-      }, 120)
+      }
+    } catch {
+      if (!request.signal.aborted) setOpenError(true)
     } finally {
-      setOpening(null)
-    }
-  }
-
-  async function reviewNewest() {
-    if (!onOpenGame) return
-    setOpening(-1)
-    try {
-      const page = (
-        await api.get<PaginatedGames>('/api/games', { params: { username, page: 1, per_page: 1 } })
-      ).data
-      if (page.games[0]) onOpenGame(page.games[0])
-    } finally {
-      setOpening(null)
+      if (!request.signal.aborted) {
+        openRequest.current = null
+        setOpening(null)
+      }
     }
   }
 
@@ -168,7 +163,7 @@ export function HabitsCard({
                   <button
                     className="habits__moment"
                     disabled={!onOpenGame || !moment.fen || opening === moment.ply}
-                    onClick={() => void showMoment(moment)}
+                    onClick={() => void openGame(moment)}
                     type="button"
                   >
                     <span>{describeMoment(moment)}</span>
@@ -194,7 +189,7 @@ export function HabitsCard({
           {onOpenGame ? (
             <Button
               disabled={opening === -1}
-              onClick={() => void reviewNewest()}
+              onClick={() => void openGame()}
               type="button"
               variant="default"
             >
@@ -212,6 +207,7 @@ export function HabitsCard({
           </Button>
         </div>
       ) : null}
+      {openError ? <p role="alert">Couldn't open the game. Try again.</p> : null}
       <p className="train-card__note">
         From your last {report.games.toLocaleString()} rapid and blitz games.
       </p>
