@@ -117,6 +117,11 @@ describe('the graph as a slider', () => {
     expect(formatWhiteEval({ type: 'cp', value: -180 })).toBe('-1.8')
     expect(formatWhiteEval({ type: 'cp', value: 34 })).toBe('+0.3')
     expect(formatWhiteEval({ type: 'cp', value: 0 })).toBe('0.0')
+    // Too small to print is level, not "+0.0" or "-0.0".
+    expect(formatWhiteEval({ type: 'cp', value: 3 })).toBe('0.0')
+    expect(formatWhiteEval({ type: 'cp', value: -4 })).toBe('0.0')
+    expect(formatWhiteEval({ type: 'cp', value: 5 })).toBe('+0.1')
+    expect(formatWhiteEval({ type: 'cp', value: -250 })).toBe('-2.5')
     expect(formatWhiteEval({ type: 'mate', value: -3 })).toBe('-M3')
     expect(formatWhiteEval(null)).toBe('not analyzed')
   })

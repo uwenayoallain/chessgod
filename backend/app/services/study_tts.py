@@ -34,6 +34,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import time
 from typing import Final, Literal
 
 from fastapi import HTTPException
@@ -74,7 +75,19 @@ UPSTREAM_MAX_WAITING: Final = 12
 BUSY_DETAIL: Final = "The voice is busy. Try again in a moment."
 # Every unique text is stored for good, so the directory is capped; the least
 # recently used clips go first (a built-in line is simply made again).
-DISK_MAX_BYTES: Final = int(os.getenv("TTS_CACHE_MAX_BYTES", str(2 * 1024**3)))
+def _disk_max_bytes(raw: str | None, default: int = 2 * 1024**3) -> int:
+    """TTS_CACHE_MAX_BYTES, or the default when it is unset or not a whole number."""
+    if not raw or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        logging.getLogger(__name__).warning("TTS_CACHE_MAX_BYTES=%r is not a number; using %d", raw, default)
+        return default
+    return value if value > 0 else default
+
+
+DISK_MAX_BYTES: Final = _disk_max_bytes(os.getenv("TTS_CACHE_MAX_BYTES"))
 DISK_PRUNE_EVERY: Final = 25
 UNAVAILABLE_DETAIL: Final = "Speech synthesis is temporarily unavailable."
 # Bumped whenever the stored clip format changes, so old files are never misread.
@@ -262,10 +275,20 @@ _ORDINALS: Final = {
 _CASTLING_WORDS: Final = frozenset({"castles", "castle", "castling", "castled"})
 _CENTER_WORDS: Final = frozenset({"center", "centre", "central"})
 # Words that may stand between a subject and "castle" ("Black can't castle").
-_CASTLE_HELPERS: Final = frozenset({
-    "can", "can't", "cannot", "could", "should", "will", "won't", "would", "may", "might",
-    "must", "to", "not", "also", "then", "still", "just", "wants", "needs", "tries", "never",
-    "already", "soon", "often", "usually", "and",
+# Words that end the clause a bare "castle" could take its subject from. Edge
+# drops commas, so "If Black takes castle kingside" arrives as one run of words,
+# and "takes" is where Black stops being the one castling.
+_CLAUSE_VERBS: Final = frozenset({
+    "takes", "take", "plays", "play", "captures", "capture", "recaptures", "recapture",
+    "moves", "pushes", "push", "trades", "trade", "exchanges", "goes", "retreats",
+    "checks", "answers", "replies", "castles", "attacks", "wins",
+})
+_CASTLE_SUBJECT_REACH: Final = 5
+# A square named before "the seventh rank" with one of these between them is where
+# the piece starts, not the rank it is on: "the rook on d2 heads for the seventh rank".
+_TOWARD_WORDS: Final = frozenset({
+    "heads", "head", "heading", "toward", "towards", "reaches", "reach", "reaching",
+    "swings", "lifts", "goes", "go", "going", "marches", "climbs", "invades", "aims",
 })
 # Whose rank or king a phrase means. "self" is the side the narration speaks to.
 _POSSESSIVE_OWNERS: Final = {
@@ -445,6 +468,13 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
         for other in range(low, high):
             if not _SQUARE_WORD.fullmatch(norm(other)):
                 continue
+            # A square the piece is heading away from says nothing about the rank.
+            if (
+                other < at
+                and sentence_of(other) == here
+                and any(norm(between) in _TOWARD_WORDS for between in range(other + 1, at))
+            ):
+                continue
             apart = abs(sentence_of(other) - here)
             rank = int(norm(other)[1])
             if apart > 1 or rank not in candidates:
@@ -496,20 +526,15 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
         if rank_word in _ORDINALS and (rank_tail in {"rank", "ranks"} or norm(i + 1) in {"rank", "ranks"}):
             ordinal = _ORDINALS[rank_word]
             # "Black's seventh rank" is the second rank on the board; "the seventh rank"
-            # next to a square on b7 is the seventh. Failing both, the narration's side.
-            # Checked in order of how plainly they say it: an owner right before the
-            # rank, a square on one of the two ranks nearby, an owner earlier in the
-            # sentence ("Black's rook on the second rank"), then the narration's side.
-            # (An owner anywhere earlier in the sentence now outranks the squares.)
-            # A square on the mirror rank counts only for a Black narration, where
-            # "the seventh rank" is the second: for White, the rook on d2 heading
-            # for the seventh rank would otherwise light rank 2.
-            owner = owner_before(i, _POSSESSIVE_OWNERS, reach=6)
-            found = None
-            if owner is None:
-                candidates = (ordinal, 9 - ordinal) if side == "black" else (ordinal,)
-                found = rank_from_squares(i, candidates)
-                owner = side
+            # next to a square on b7 is the seventh. Checked in order of how plainly
+            # the words say it: an owner right before the rank, a square on one of
+            # the two ranks nearby (whichever side the course is for), an owner
+            # earlier in the sentence ("Black's rook on the second rank"), then the
+            # narration's side. A square the piece heads away from is not evidence.
+            owner = owner_before(i, _POSSESSIVE_OWNERS, reach=2)
+            found = rank_from_squares(i, (ordinal, 9 - ordinal)) if owner is None else None
+            if owner is None and found is None:
+                owner = owner_before(i, _POSSESSIVE_OWNERS, reach=6) or side
             if found is not None:
                 rank = found
             else:
@@ -541,16 +566,16 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
             # "Black castles kingside" is Black's king whichever side the course is for.
             # A bare "castle" is the student's own move ("If Black takes, castle
             # kingside": Edge drops the comma, so "black" sits right behind it) unless
-            # its subject is next to it, with only helpers between ("Black can castle").
+            # its subject comes first in the same clause ("Black can now castle").
             if word == "castle":
                 castler = None
-                for back in range(i - 1, max(-1, i - 4), -1):
+                for back in range(i - 1, max(-1, i - 1 - _CASTLE_SUBJECT_REACH), -1):
                     if back in ends:
                         break
                     if (name := _SUBJECT_OWNERS.get(norm(back))) is not None:
                         castler = _owner(name, side)
                         break
-                    if norm(back) not in _CASTLE_HELPERS:
+                    if norm(back) in _CLAUSE_VERBS or _SQUARE_WORD.fullmatch(norm(back)):
                         break
                 castler = castler or side
             else:
@@ -618,11 +643,15 @@ class SpeechCache:
         self._memory: OrderedDict[str, SpeechClip] = OrderedDict()
         self._memory_bytes = 0
         self._inflight: dict[str, asyncio.Task[SpeechClip]] = {}
+        # When a clip was last served from memory. Those reads never touch its
+        # file, so without this the most played clips would look the oldest.
+        self._used_at: dict[str, float] = {}
 
     def get_memory(self, key: str) -> SpeechClip | None:
         clip = self._memory.get(key)
         if clip is not None:
             self._memory.move_to_end(key)
+            self._used_at[key] = time.time()
         return clip
 
     def put_memory(self, key: str, clip: SpeechClip) -> None:
@@ -689,12 +718,18 @@ class SpeechCache:
             total += stat.st_size
         if total <= max_bytes:
             return 0
-        # A clip's age is its newest use: reads refresh the audio file's mtime.
-        oldest_first = sorted(clips.values(), key=lambda files: max(st.st_mtime for _, st in files))
+        # A clip's age is its newest use: disk reads refresh the audio file's
+        # mtime, and memory hits are remembered in _used_at.
+        def last_used(stem: str) -> float:
+            newest = max(st.st_mtime for _, st in clips[stem])
+            return max(newest, self._used_at.get(stem, 0.0))
+
+        oldest_first = [clips[stem] for stem in sorted(clips, key=last_used)]
         removed = 0
         for files in oldest_first:
             if total <= max_bytes:
                 break
+            self._used_at.pop(files[0][0].stem, None)
             for path, stat in files:
                 try:
                     path.unlink()

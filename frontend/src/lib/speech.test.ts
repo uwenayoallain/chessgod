@@ -445,6 +445,36 @@ describe('prefetchSpeech', () => {
     post.mockRejectedValueOnce(new Error('offline'))
     await expect(prefetchSpeech('Other.')).resolves.toBeUndefined()
   })
+
+  it('asks two at a time, so a whole line of comments cannot fill the voice queue', async () => {
+    const answers: Array<() => void> = []
+    post.mockImplementation(() => new Promise((resolve) => answers.push(() => resolve(narrated()))))
+    const all = ['One.', 'Two.', 'Three.', 'Four.'].map((text) => prefetchSpeech(text))
+    await Promise.resolve()
+    expect(post).toHaveBeenCalledTimes(2)
+    answers.shift()?.()
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(3))
+    while (answers.length) {
+      answers.shift()?.()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await Promise.all(all)
+    expect(post).toHaveBeenCalledTimes(4)
+  })
+
+  it('waits out a busy voice instead of failing Play', async () => {
+    vi.useFakeTimers()
+    try {
+      post.mockRejectedValueOnce({ response: { status: 429 } })
+      const playing = speak('a', 'Busy.')
+      await vi.advanceTimersByTimeAsync(1_600)
+      await playing
+      expect(post).toHaveBeenCalledTimes(2)
+      expect(getSpeechState()).toMatchObject({ activeId: 'a', status: 'playing' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('squares at a word', () => {

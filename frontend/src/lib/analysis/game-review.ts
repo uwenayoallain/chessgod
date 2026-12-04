@@ -1,3 +1,5 @@
+import { getTerminalOutcome } from '@/lib/stockfish/legal-analysis'
+
 import { moverCpOf, type ReplayMoveAnnotation } from './replay-annotations'
 import type { CachedEngineAnalysis } from '@/store/engine-store'
 
@@ -158,11 +160,17 @@ export function sideAccuracyReport(
     const parentFen = fenHistory[index]
     const before = parentFen ? moverCpOf(parentFen, analysisByFen[parentFen]) : null
     const afterOpp = moverCpOf(annotation.fen, analysisByFen[annotation.fen])
-    if (before == null || afterOpp == null) return
-    const accuracy =
-      annotation.cpLoss === 0
-        ? 100
-        : moveAccuracy(winningChances(before), winningChances(-afterOpp))
+    // A move that ends the game (mate, stalemate) is never searched after, but
+    // its result is known, so it is graded like `reviewCoverage` counts it:
+    // without this a side that mated in four moves never reached the share
+    // needed to show an accuracy.
+    const terminal = afterOpp == null ? getTerminalOutcome(annotation.fen) : null
+    if (before == null || (afterOpp == null && !terminal)) return
+    const winAfter =
+      afterOpp != null
+        ? winningChances(-afterOpp)
+        : 50 + 50 * (side === 'white' ? terminal!.whiteResult : -terminal!.whiteResult)
+    const accuracy = annotation.cpLoss === 0 ? 100 : moveAccuracy(winningChances(before), winAfter)
     sum += accuracy
     judged += 1
   })

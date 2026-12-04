@@ -107,8 +107,10 @@ export function plyLabel(fen: string, san: string | null | undefined, index: num
 export function formatWhiteEval(score: { type: 'cp' | 'mate'; value: number } | null): string {
   if (!score) return 'not analyzed'
   if (score.type === 'mate') return `${score.value < 0 ? '-' : '+'}M${Math.abs(score.value)}`
-  const pawns = score.value / 100
-  return `${pawns > 0 ? '+' : pawns < 0 ? '-' : ''}${Math.abs(pawns).toFixed(1)}`
+  // Signed by what is printed: +0.03 rounds to "0.0", never "+0.0" or "-0.0".
+  const tenths = Math.round(Math.abs(score.value) / 10)
+  if (tenths === 0) return '0.0'
+  return `${score.value > 0 ? '+' : '-'}${(tenths / 10).toFixed(1)}`
 }
 
 /** The position under a pointer `offset` pixels into a graph `width` wide. */

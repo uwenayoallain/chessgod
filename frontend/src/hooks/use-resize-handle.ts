@@ -94,7 +94,9 @@ export function useResizeHandle({
                 ? max
                 : null
       if (next == null) return
+      // Home here is the handle's, not the board's "back to the start".
       event.preventDefault()
+      event.stopPropagation()
       const width = clamp(next)
       if (width !== value) onCommit(width)
     },

@@ -87,6 +87,16 @@ async function search(fen: string): Promise<{ cp: number; best: string | null } 
 }
 
 /**
+ * A search that is asked once more when the engine fails or gives up, and
+ * null when it does again. Null is never a verdict on the move: it means the
+ * move could not be checked.
+ */
+async function searchAgainOnce(fen: string) {
+  const first = await search(fen).catch(() => null)
+  return first ?? (await search(fen).catch(() => null))
+}
+
+/**
  * Chess.com's "Retry": each of the player's mistakes in the game, oldest
  * first, from the position they played it in. Attempts branch off the game on
  * the board; a move the engine rates as good as its own counts, not only its
@@ -201,8 +211,24 @@ export function RetryMistakes() {
         return
       }
       setAttempt({ status: 'checking', tries })
-      const [start, after] = [await before.current, await search(node!.fen)]
+      let start = await before.current
       if (cancelled) return
+      if (start == null) {
+        // The search started with the position failed or gave up: once more,
+        // and kept for the next attempt at this position.
+        start = await searchAgainOnce(item!.fenBefore)
+        if (cancelled) return
+        if (start) {
+          before.current = Promise.resolve(start)
+          if (start.best) bestUci.current = bestUci.current ?? start.best
+        }
+      }
+      const after = start == null ? null : await searchAgainOnce(node!.fen)
+      if (cancelled) return
+      // Without both searches a sound move would be judged against nothing
+      // and marked wrong: say it could not be checked instead (the catch
+      // below), spending no try and recording nothing.
+      if (start == null || after == null) throw new Error('The move could not be checked')
       const verdict = judgeRetry({
         attemptUci: played,
         gameUci: item!.uci,
