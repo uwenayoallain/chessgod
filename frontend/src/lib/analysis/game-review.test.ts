@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 
+import { Chess } from 'chess.js'
+
 import {
   annotationAtFen,
   describeLabel,
@@ -181,6 +183,40 @@ describe('accuracy and the current move', () => {
     expect(sideAccuracy(annotations, history, analysisByFen, 'white')).toBeNull()
     const black = sideAccuracyReport(annotations, history, analysisByFen, 'black')
     expect(black).toEqual({ accuracy: 100, graded: 1, total: 1 })
+  })
+
+  it("shows the winner's accuracy in a short game that ends in mate", () => {
+    // 1.e4 e5 2.Bc4 Nc6 3.Qh5 Nf6 4.Qxf7#: the mating move is never searched.
+    const chess = new Chess()
+    const history = [chess.fen()]
+    const annotations: ReplayMoveAnnotation[] = []
+    for (const san of ['e4', 'e5', 'Bc4', 'Nc6', 'Qh5', 'Nf6', 'Qxf7#']) {
+      const played = chess.move(san)
+      history.push(chess.fen())
+      annotations.push({
+        ply: annotations.length + 1,
+        san,
+        uci: played.lan,
+        fen: chess.fen(),
+        bestMove: played.lan,
+        // Nf6?? is the blunder; the mate itself costs nothing.
+        cpLoss: san === 'Nf6' ? 1500 : 0,
+        label: san === 'Nf6' ? 'Blunder' : 'Best',
+      })
+    }
+    const searched = (cp: number) => ({
+      bestMove: 'e2e4',
+      lines: [{ multipv: 1, depth: 22, score: { type: 'cp', value: cp }, pv: ['e2e4'] }],
+    })
+    // Every position but the final, checkmated one has been searched.
+    const analysisByFen = Object.fromEntries(
+      history.slice(0, -1).map((fen, index) => [fen, searched(index === 6 ? 1500 : 30)]),
+    ) as never
+
+    expect(reviewCoverage(annotations).complete).toBe(true)
+    const white = sideAccuracyReport(annotations, history, analysisByFen, 'white')
+    expect(white).toEqual({ accuracy: 100, graded: 4, total: 4 })
+    expect(sideAccuracy(annotations, history, analysisByFen, 'black')).not.toBeNull()
   })
 
   it('says what a label means in a sentence', () => {
