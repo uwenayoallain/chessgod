@@ -12,18 +12,23 @@ export function ResultBar({
   draws: number
   losses: number
 }) {
-  const total = Math.max(wins + draws + losses, 1)
-  const pct = (value: number) => `${(value / total) * 100}%`
+  // Flex weights rather than widths, so the 2px gaps between segments fit
+  // inside the track; an empty segment is skipped so it leaves no gap.
+  const segments = [
+    ['win', wins],
+    ['draw', draws],
+    ['loss', losses],
+  ] as const
 
   return (
     <div
-      aria-label={`${wins} wins, ${draws} draws, ${losses} losses`}
+      aria-label={`${wins.toLocaleString()} wins, ${draws.toLocaleString()} draws, ${losses.toLocaleString()} losses`}
       className="result-bar"
       role="img"
     >
-      <span style={{ width: pct(wins), background: 'var(--success)' }} />
-      <span style={{ width: pct(draws), background: 'var(--draw)' }} />
-      <span style={{ width: pct(losses), background: 'var(--danger)' }} />
+      {segments.map(([kind, value]) =>
+        value > 0 ? <span data-result={kind} key={kind} style={{ flex: `${value} 1 0` }} /> : null,
+      )}
     </div>
   )
 }

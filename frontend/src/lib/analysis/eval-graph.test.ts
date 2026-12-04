@@ -5,7 +5,11 @@ import {
   buildLinePath,
   clampCp,
   EVAL_CLAMP_CP,
+  formatWhiteEval,
+  indexAtOffset,
   layoutEvalPoints,
+  plyLabel,
+  stepIndex,
   xForIndex,
 } from './eval-graph'
 
@@ -94,5 +98,44 @@ describe('xForIndex', () => {
   it('clamps an out-of-range index rather than overflowing', () => {
     expect(xForIndex(99, 5, 100)).toBe(100)
     expect(xForIndex(-3, 5, 100)).toBe(0)
+  })
+})
+
+describe('the graph as a slider', () => {
+  it('names a move the way a scoresheet does, from the side that moved', () => {
+    const afterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
+    const afterE5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2'
+    expect(plyLabel(afterE4, 'e4', 1)).toBe('1. e4')
+    expect(plyLabel(afterE5, 'e5', 2)).toBe('1... e5')
+    expect(plyLabel(afterE5, null, 0)).toBe('Start')
+    // Without the move counters, the number comes from the ply.
+    expect(plyLabel('8/8/8/8/8/8/8/K6k b - -', 'Qg7', 69)).toBe('35. Qg7')
+    expect(plyLabel('8/8/8/8/8/8/8/K6k w - -', 'hxg6', 70)).toBe('35... hxg6')
+  })
+
+  it("formats White's evaluation in pawns, with mates as M", () => {
+    expect(formatWhiteEval({ type: 'cp', value: -180 })).toBe('-1.8')
+    expect(formatWhiteEval({ type: 'cp', value: 34 })).toBe('+0.3')
+    expect(formatWhiteEval({ type: 'cp', value: 0 })).toBe('0.0')
+    expect(formatWhiteEval({ type: 'mate', value: -3 })).toBe('-M3')
+    expect(formatWhiteEval(null)).toBe('not analyzed')
+  })
+
+  it('finds the position under the pointer', () => {
+    expect(indexAtOffset(0, 400, 101)).toBe(0)
+    expect(indexAtOffset(200, 400, 101)).toBe(50)
+    expect(indexAtOffset(999, 400, 101)).toBe(100)
+    expect(indexAtOffset(-5, 400, 101)).toBe(0)
+  })
+
+  it('steps with the arrow keys and stops at either end', () => {
+    expect(stepIndex('ArrowRight', 4, 10)).toBe(5)
+    expect(stepIndex('ArrowLeft', 4, 10)).toBe(3)
+    expect(stepIndex('ArrowLeft', 0, 10)).toBe(0)
+    expect(stepIndex('ArrowRight', 9, 10)).toBe(9)
+    expect(stepIndex('PageUp', 4, 10)).toBe(9)
+    expect(stepIndex('Home', 4, 10)).toBe(0)
+    expect(stepIndex('End', 4, 10)).toBe(9)
+    expect(stepIndex('a', 4, 10)).toBeNull()
   })
 })

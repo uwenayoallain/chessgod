@@ -153,6 +153,7 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
   const [phase, setPhase] = useState<Phase>('idle')
   const profile = useTrainingProfile(username).data
   const overview = useThreatsOverview(username, { enabled: phase === 'idle' }).data
+  const sourceLine = overview ? describeThreatsOverview(overview, mode) : null
   const applyReward = useApplyReward(username)
   const loadPosition = useAppStore((state) => state.loadPosition)
   const alignBoardToUserColor = useAppStore((state) => state.alignBoardToUserColor)
@@ -477,23 +478,14 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
         )}
         <div>
           <strong>{chosen.title}</strong>
+          <span className="muted">{chosen.intro}</span>
+          {/* Its own line, held while the profile loads, so the count arriving
+              does not push Start down. */}
           <span className="muted">
-            {chosen.intro}{' '}
             {seen
               ? `${found.toLocaleString()} of ${seen.toLocaleString()} ${chosen.found} so far.`
-              : ''}
+              : ' '}
           </span>
-          {/* Where the set comes from, so a set of September positions is not
-              read as the app ignoring this week's games: the count behind it,
-              and the recent games that are not analysed yet. */}
-          {overview ? (
-            <span className="muted blunder-check__source">
-              {describeThreatsOverview(overview, mode).source}
-              {describeThreatsOverview(overview, mode).missing ? (
-                <> {describeThreatsOverview(overview, mode).missing}</>
-              ) : null}
-            </span>
-          ) : null}
         </div>
         <Button
           disabled={phase === 'loading'}
@@ -504,6 +496,16 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
           {phase === 'loading' ? 'Loading…' : `Start ${chosen.title}`}
         </Button>
       </div>
+      {/* Where the set comes from, so a set of September positions is not
+          read as the app ignoring this week's games: the count behind it, and
+          the recent games that are not analysed yet. Under the Start button
+          rather than above it, so its four or five lines landing cannot push
+          the button down; the reserved line keeps the card's height steady. */}
+      <p className="muted blunder-check__source">
+        {sourceLine
+          ? `${sourceLine.source}${sourceLine.missing ? ` ${sourceLine.missing}` : ''}`
+          : '\u00a0'}
+      </p>
       {phase === 'empty' ? (
         <p className="muted rush__note">No positions yet. Review a few games first.</p>
       ) : phase === 'error' ? (

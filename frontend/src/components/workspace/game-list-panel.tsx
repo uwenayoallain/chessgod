@@ -7,6 +7,7 @@ import { PanelSkeleton } from '@/components/ui/panel-skeleton'
 import { usePaginatedGames, type WorkspaceGame } from '@/hooks/use-workspace-data'
 import { STARTING_FEN } from '@/store/app-store'
 import { formatGameDate } from '@/lib/format-date'
+import { plural } from '@/lib/plural'
 
 function resultLabel(result: string): { text: string; cls: string } {
   if (result === 'win') return { text: 'W', cls: 'game-result--win' }
@@ -219,7 +220,9 @@ export function GameListPanel({
               <div className="game-card__players">
                 <span className="game-card__player">
                   <span className="game-card__color game-card__color--white" />
-                  {game.white_username}
+                  <span className="game-card__name" title={game.white_username}>
+                    {game.white_username}
+                  </span>
                   {game.white_rating ? (
                     <span className="game-card__rating">({game.white_rating})</span>
                   ) : null}
@@ -228,7 +231,9 @@ export function GameListPanel({
                 <span className="game-card__vs">{RESULT_NOTATION[game.result] ?? 'vs'}</span>
                 <span className="game-card__player">
                   <span className="game-card__color game-card__color--black" />
-                  {game.black_username}
+                  <span className="game-card__name" title={game.black_username}>
+                    {game.black_username}
+                  </span>
                   {game.black_rating ? (
                     <span className="game-card__rating">({game.black_rating})</span>
                   ) : null}
@@ -244,12 +249,16 @@ export function GameListPanel({
                 {game.has_analysis ? <span className="badge">Analyzed</span> : null}
                 {game.num_moves ? (
                   // num_moves counts plies; a player's "move" is one of each side's.
-                  <span className="game-card__moves">{Math.ceil(game.num_moves / 2)} moves</span>
+                  <span className="game-card__moves">
+                    {plural(Math.ceil(game.num_moves / 2), 'move')}
+                  </span>
                 ) : null}
                 <span className="game-card__date">{formatGameDate(game.played_at)}</span>
               </div>
               {game.opening_name ? (
-                <div className="game-card__opening">{game.opening_name}</div>
+                <div className="game-card__opening" title={game.opening_name}>
+                  {game.opening_name}
+                </div>
               ) : null}
             </button>
           )
@@ -265,7 +274,7 @@ export function GameListPanel({
             Previous
           </Button>
           <span className="muted">
-            Page {page} of {totalPages}
+            Page {page.toLocaleString()} of {totalPages.toLocaleString()}
           </span>
           <Button
             disabled={page >= totalPages}

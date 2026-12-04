@@ -25,6 +25,7 @@ import {
 import type { LineReviewResponse, Repertoire, RepertoireLine } from '@/lib/training/types'
 import { useEngineStore } from '@/store/engine-store'
 import { useTrainingStore } from '@/store/training-store'
+import { plural } from '@/lib/plural'
 
 const COLOR_KEY = 'chessgod.courseColor'
 
@@ -538,15 +539,21 @@ export function OpeningCourse({
           progress={totalMoves ? knownMoves / totalMoves : 0}
           size={64}
         />
+        {/* No lines at all is not "every line is sound": there is nothing
+            to judge yet, and games with this colour are what builds it. */}
         <p className="course-summary__headline">
-          {fixes
-            ? `${fixes.toLocaleString()} ${fixes === 1 ? 'line needs' : 'lines need'} a different move. You play the rest well.`
-            : 'You already play every line here soundly. Keep them sharp.'}
+          {!lines.length
+            ? `No ${color === 'black' ? 'Black' : 'White'} lines yet. Your games as ${color === 'black' ? 'Black' : 'White'} build them once you have played a few.`
+            : fixes
+              ? `${fixes.toLocaleString()} ${fixes === 1 ? 'line needs' : 'lines need'} a different move. You play the rest well.`
+              : 'You already play every line here soundly. Keep them sharp.'}
         </p>
-        <span className="muted course-summary__count">
-          {knownMoves.toLocaleString()} of {totalMoves.toLocaleString()} moves learned across{' '}
-          {lines.length.toLocaleString()} lines
-        </span>
+        {lines.length ? (
+          <span className="muted course-summary__count">
+            {knownMoves.toLocaleString()} of {plural(totalMoves, 'move')} learned across{' '}
+            {plural(lines.length, 'line')}
+          </span>
+        ) : null}
         <div className="course-summary__actions">
           {due.length ? (
             <Button

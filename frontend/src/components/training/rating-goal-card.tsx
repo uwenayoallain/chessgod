@@ -16,13 +16,22 @@ import {
   writeRatingGoal,
 } from '@/lib/training/rating'
 import type { RatingGoal } from '@/lib/training/types'
+import { plural } from '@/lib/plural'
+import { tickAnchor, tickIndexes, tickLabel } from '@/lib/training/chart-ticks'
 
 const WIDTH = 320
 const HEIGHT = 96
 const PAD = 8
 const STEP = 50
 
-/** Rating over the last six months on one axis, with the goal as a dashed line. */
+/** The pace is a line fitted through this many days of games. */
+const PACE_DAYS = 90
+
+/**
+ * Rating over the last six months on one axis, with the goal as a dashed line
+ * and the last 90 days, the stretch the pace is fitted on, shaded. Text is
+ * HTML over the scaling SVG so it stays readable in the sidebar.
+ */
 function RatingLine({ data }: { data: RatingGoal }) {
   const points = data.points
   if (points.length < 2) return null
@@ -41,51 +50,94 @@ function RatingLine({ data }: { data: RatingGoal }) {
   )
   const last = points[points.length - 1]
   const step = (WIDTH - PAD * 2) / (points.length - 1)
+  const paceStart = new Date(`${last.date}T12:00:00`)
+  paceStart.setDate(paceStart.getDate() - PACE_DAYS)
+  const paceFrom = paceStart.toISOString().slice(0, 10)
+  const paceIndex = points.findIndex((point) => point.date >= paceFrom)
+  const withYear = points[0].date.slice(0, 4) !== last.date.slice(0, 4)
+  const ticks = tickIndexes(points.length)
+  const left = (index: number) => `${(x(index) / WIDTH) * 100}%`
   return (
     <figure className="rating-line">
-      <svg
-        aria-label={`${data.time_class} rating over the last six months, from ${points[0].rating} to ${last.rating}, against a goal of ${data.goal}.`}
-        role="img"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      >
-        <line
-          className="rating-line__goal"
-          x1={PAD}
-          x2={WIDTH - PAD}
-          y1={y(data.goal)}
-          y2={y(data.goal)}
-        />
-        <text className="rating-line__goal-label" x={WIDTH - PAD} y={y(data.goal) - 3}>
-          {data.goal}
-        </text>
-        <path className="rating-line__path" d={path} />
-        <circle
-          className="rating-line__peak"
-          cx={x(peakIndex)}
-          cy={y(points[peakIndex].rating)}
-          r={3}
-        />
-        <circle
-          className="rating-line__now"
-          cx={x(points.length - 1)}
-          cy={y(last.rating)}
-          r={3.5}
-        />
-        {points.map((point, index) => (
-          <rect
-            className="rating-line__hit"
-            height={HEIGHT}
-            key={point.date}
-            width={step}
-            x={x(index) - step / 2}
-            y={0}
+      <div className="rating-line__chart">
+        <svg
+          aria-label={`${data.time_class} rating over the last six months, from ${points[0].rating.toLocaleString()} to ${last.rating.toLocaleString()}, against a goal of ${data.goal.toLocaleString()}.`}
+          role="img"
+          viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+        >
+          {paceIndex > 0 ? (
+            <rect
+              className="rating-line__pace"
+              height={HEIGHT}
+              width={WIDTH - PAD - x(paceIndex)}
+              x={x(paceIndex)}
+              y={0}
+            />
+          ) : null}
+          <line
+            className="rating-line__goal"
+            x1={PAD}
+            x2={WIDTH - PAD}
+            y1={y(data.goal)}
+            y2={y(data.goal)}
+          />
+          <path className="rating-line__path" d={path} />
+          <circle
+            className="rating-line__peak"
+            cx={x(peakIndex)}
+            cy={y(points[peakIndex].rating)}
+            r={4}
+          />
+          <circle
+            className="rating-line__now"
+            cx={x(points.length - 1)}
+            cy={y(last.rating)}
+            r={4}
+          />
+          {points.map((point, index) => (
+            <rect
+              className="rating-line__hit"
+              height={HEIGHT}
+              key={point.date}
+              width={step}
+              x={x(index) - step / 2}
+              y={0}
+            >
+              <title>{`${formatGameDate(`${point.date}T12:00:00`)}: ${point.rating.toLocaleString()}`}</title>
+            </rect>
+          ))}
+        </svg>
+        <span
+          aria-hidden="true"
+          className="rating-line__goal-label"
+          style={{ top: `${(y(data.goal) / HEIGHT) * 100}%` }}
+        >
+          {data.goal.toLocaleString()}
+        </span>
+        {paceIndex > 0 ? (
+          <span
+            aria-hidden="true"
+            className="rating-line__pace-label"
+            style={{ left: left(paceIndex) }}
           >
-            <title>{`${formatGameDate(`${point.date}T12:00:00`)}: ${point.rating}`}</title>
-          </rect>
+            Pace, last {PACE_DAYS} days
+          </span>
+        ) : null}
+      </div>
+      <div aria-hidden="true" className="rating-line__ticks">
+        {ticks.map((index) => (
+          <span
+            data-anchor={tickAnchor(index, points.length)}
+            key={index}
+            style={{ left: left(index) }}
+          >
+            {tickLabel(points[index].date, withYear)}
+          </span>
         ))}
-      </svg>
+      </div>
       <figcaption className="muted">
-        Last six months · peak {points[peakIndex].rating} in {monthOf(points[peakIndex].date, true)}
+        Last six months · peak {points[peakIndex].rating.toLocaleString()} in{' '}
+        {monthOf(points[peakIndex].date, true)}
       </figcaption>
     </figure>
   )
@@ -134,7 +186,7 @@ export function RatingGoalCard({ username }: { username: string }) {
     form.rating_change !== 0 &&
     Math.abs(form.rating_change) > Math.abs(data.change_30d ?? 0)
   const nowNote = formMoved
-    ? `${signed(form.rating_change)} last ${form.games} games`
+    ? `${signed(form.rating_change)} last ${plural(form.games, 'game')}`
     : data.change_30d != null
       ? `${data.change_30d > 0 ? '+' : ''}${data.change_30d} in 30 days`
       : undefined
@@ -142,7 +194,7 @@ export function RatingGoalCard({ username }: { username: string }) {
     <div className="rating-goal train-card">
       <div className="train-card__title">
         <Emblem name="podium" size={24} />
-        <strong aria-live="polite">Road to {shown}</strong>
+        <strong aria-live="polite">Road to {shown.toLocaleString()}</strong>
         <span className="muted">{timeClass}</span>
         <span className="rating-goal__stepper" role="group" aria-label="Goal">
           <button
@@ -168,26 +220,24 @@ export function RatingGoalCard({ username }: { username: string }) {
         <StatTile
           label="Now"
           note={nowNote}
-          value={data.current != null ? String(data.current) : '-'}
+          value={data.current != null ? data.current.toLocaleString() : '-'}
         />
         <StatTile
           label="Peak"
           note={data.peak_at ? monthOf(data.peak_at) : undefined}
-          value={data.peak != null ? String(data.peak) : '-'}
+          value={data.peak != null ? data.peak.toLocaleString() : '-'}
         />
         {data.vs_goal?.score == null && form?.performance != null ? (
           <StatTile
             label="Recent form"
             note={`${form.wins}W-${form.draws}D-${form.losses}L (last ${form.games})`}
-            value={`~${form.performance}`}
+            value={`~${form.performance.toLocaleString()}`}
           />
         ) : (
           <StatTile
-            label={`Against ~${shown} players`}
+            label={`Against ~${shown.toLocaleString()} players`}
             note={
-              data.vs_goal
-                ? `${data.vs_goal.games.toLocaleString()} games · half is the goal`
-                : undefined
+              data.vs_goal ? `${plural(data.vs_goal.games, 'game')} · half is the goal` : undefined
             }
             value={data.vs_goal?.score != null ? `${Math.round(data.vs_goal.score * 100)}%` : '-'}
           />

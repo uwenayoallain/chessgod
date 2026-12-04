@@ -15,7 +15,8 @@ import {
   REVIEW_LABELS,
   reviewCoverage,
   reviewSide,
-  sideAccuracy,
+  sideAccuracyReport,
+  type SideAccuracy,
 } from '@/lib/analysis/game-review'
 import type { ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
 import { formatDuration } from '@/lib/analysis/progress-rate'
@@ -237,6 +238,44 @@ function CurrentMove({
   )
 }
 
+/**
+ * A side's accuracy, or how far the grading has got while too few moves are
+ * graded for the average to mean anything.
+ */
+function AccuracyFigure({ report }: { report: SideAccuracy }) {
+  if (report.accuracy != null) {
+    return (
+      <>
+        <strong className="review-summary__accuracy">{report.accuracy.toFixed(1)}</strong>
+        <span className="muted">accuracy</span>
+      </>
+    )
+  }
+  return (
+    <>
+      <strong className="review-summary__accuracy" aria-hidden="true">
+        -
+      </strong>
+      <span className="muted">
+        {report.total
+          ? `${report.graded.toLocaleString()} of ${report.total.toLocaleString()} graded`
+          : 'accuracy'}
+      </span>
+    </>
+  )
+}
+
+/** A dot for none, read out as "0". */
+function GradeCount({ count }: { count: number }) {
+  if (count) return <>{count.toLocaleString()}</>
+  return (
+    <>
+      <span aria-hidden="true">·</span>
+      <span className="sr-only-inline">0</span>
+    </>
+  )
+}
+
 /** Each side's accuracy and the count of every grade, Chess.com's summary table. */
 function ReviewSummary({
   annotations,
@@ -256,8 +295,8 @@ function ReviewSummary({
     return {
       mine: reviewSide(annotations, you),
       theirs: reviewSide(annotations, them),
-      mineAccuracy: sideAccuracy(annotations, fenHistory, analysisByFen, you),
-      theirAccuracy: sideAccuracy(annotations, fenHistory, analysisByFen, them),
+      mineAccuracy: sideAccuracyReport(annotations, fenHistory, analysisByFen, you),
+      theirAccuracy: sideAccuracyReport(annotations, fenHistory, analysisByFen, them),
     }
     // analysisVersion: the evaluations behind the accuracy arrive after the grades.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -267,29 +306,35 @@ function ReviewSummary({
       <div className="review-summary__sides">
         <div className="review-summary__side" data-you>
           <span className="review-summary__name">You</span>
-          <strong className="review-summary__accuracy">
-            {mineAccuracy == null ? '-' : mineAccuracy.toFixed(1)}
-          </strong>
-          <span className="muted">accuracy</span>
+          <AccuracyFigure report={mineAccuracy} />
         </div>
         <div className="review-summary__side">
           <span className="review-summary__name">{opponentTitle}</span>
-          <strong className="review-summary__accuracy">
-            {theirAccuracy == null ? '-' : theirAccuracy.toFixed(1)}
-          </strong>
-          <span className="muted">accuracy</span>
+          <AccuracyFigure report={theirAccuracy} />
         </div>
       </div>
       <table className="review-counts">
+        {/* Hidden headers so a screen reader can say which side a count is for. */}
+        <thead className="sr-only-inline">
+          <tr>
+            <th scope="col">You</th>
+            <th scope="col">Grade</th>
+            <th scope="col">{opponentTitle}</th>
+          </tr>
+        </thead>
         <tbody>
           {REVIEW_LABELS.map((label) => (
             <tr key={label}>
-              <td className="review-counts__count">{mine.counts[label] || '·'}</td>
-              <td className="review-counts__label">
+              <td className="review-counts__count">
+                <GradeCount count={mine.counts[label] ?? 0} />
+              </td>
+              <th className="review-counts__label" scope="row">
                 <AnnotationIcon label={label} size={15} />
                 <span title={annotationTitle(label)}>{label}</span>
+              </th>
+              <td className="review-counts__count">
+                <GradeCount count={theirs.counts[label] ?? 0} />
               </td>
-              <td className="review-counts__count">{theirs.counts[label] || '·'}</td>
             </tr>
           ))}
         </tbody>

@@ -84,6 +84,11 @@ it('delta says which way is good', () => {
   expect(delta(6.45, 5, { lowerIsBetter: true })).toEqual({ text: '↑ 1.5', good: false })
   expect(delta(5, 5, { lowerIsBetter: true })).toEqual({ text: 'same', good: null })
   expect(delta(5, null, { lowerIsBetter: true })).toEqual({ text: '-', good: null })
+  // A share's change is in percentage points and carries its unit.
+  expect(delta(36, 41, { lowerIsBetter: true, digits: 0, unit: ' pts' })).toEqual({
+    text: '↓ 5 pts',
+    good: true,
+  })
 })
 
 it('rollingBigErrors averages the last ten games, oldest first', () => {

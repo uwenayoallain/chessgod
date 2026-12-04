@@ -1,7 +1,7 @@
 import { Cpu, X } from 'lucide-react'
 
 import type { OpeningSelection } from '@/hooks/use-board-workspace'
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { Chessboard, defaultPieces } from 'react-chessboard'
 
 import { EngineBar } from '@/components/analysis/engine-bar'
@@ -26,6 +26,30 @@ const PIECE_NAME = {
   Q: 'queen',
   K: 'king',
 } as const
+
+const COARSE_POINTER = '(pointer: coarse)'
+
+function subscribeCoarse(onChange: () => void) {
+  const query = window.matchMedia?.(COARSE_POINTER)
+  query?.addEventListener('change', onChange)
+  return () => query?.removeEventListener('change', onChange)
+}
+
+/** True on a touch screen, where a finger covers the piece it drags. */
+function useCoarsePointer() {
+  return useSyncExternalStore(
+    subscribeCoarse,
+    () => window.matchMedia?.(COARSE_POINTER).matches ?? false,
+    () => false,
+  )
+}
+
+/**
+ * Under a finger the dragged piece is lifted above the thumb and enlarged,
+ * so the player can see it and the square it is going to; with a mouse it
+ * stays where react-chessboard puts it.
+ */
+const TOUCH_DRAG_STYLE = { transform: 'translateY(-55%) scale(1.6)' } as const
 
 function describePiece(key: string) {
   const color = PIECE_COLOR[key[0] as keyof typeof PIECE_COLOR]
@@ -281,9 +305,11 @@ export const ChessBoard = memo(function ChessBoard({
     }
   }, [activeGame, boardOrientation, username])
 
+  const coarsePointer = useCoarsePointer()
   const options = useMemo(
     () => ({
       position,
+      ...(coarsePointer ? { draggingPieceStyle: TOUCH_DRAG_STYLE } : {}),
       boardOrientation,
       onPieceDrag,
       onPieceDrop,
@@ -326,6 +352,7 @@ export const ChessBoard = memo(function ChessBoard({
     }),
     [
       position,
+      coarsePointer,
       boardOrientation,
       onPieceDrag,
       onPieceDrop,

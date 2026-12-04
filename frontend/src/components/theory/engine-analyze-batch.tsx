@@ -43,6 +43,16 @@ export const RETRY_BACKOFF_MS = [5_000, 20_000]
 const MAX_FAILURES = RETRY_BACKOFF_MS.length + 1
 // Drawn at full height before the counts arrive, so the block does not grow
 // into the page once they do.
+/**
+ * Whole percent of the library analysed, rounded down until it is all done:
+ * rounding to nearest read "100%" with hundreds of positions still left.
+ */
+export function coverageShare(analyzed?: number | null, candidates?: number | null): number {
+  if (!candidates || analyzed == null) return 0
+  if (analyzed >= candidates) return 100
+  return Math.floor((analyzed / candidates) * 100)
+}
+
 const PENDING_PHASE_ROWS = [
   { phase: 'opening', label: 'Opening', analyzed: 0, share: 0 },
   { phase: 'middlegame', label: 'Middlegame', analyzed: 0, share: 0 },
@@ -118,10 +128,7 @@ export function EngineAnalyzeBatch({
         : coverage?.missing_count === 0
           ? 'All positions analyzed.'
           : null
-  const coveragePercent =
-    coverage?.candidate_count && coverage.analyzed_count != null
-      ? Math.round((coverage.analyzed_count / coverage.candidate_count) * 100)
-      : 0
+  const coveragePercent = coverageShare(coverage?.analyzed_count, coverage?.candidate_count)
   const nextBatchLabel = formatSelectedPairCounts(coverage?.selected_decision_pairs_by_phase)
   const progress = useAnalysisProgress()
   // Same query key as the trainer's unfiltered plan, so this is a cache read
@@ -299,6 +306,8 @@ export function EngineAnalyzeBatch({
       <p className="engine-activity" data-tone={activityLine?.tone}>
         {activityLine?.text ?? '\u00a0'}
       </p>
+      {/* Always drawn: the meter used to appear with its data and push the
+          Analyze button 107px down just as it became pressable. */}
       {coverage?.candidate_count != null && coverage.analyzed_count != null ? (
         <div className="coverage-meter">
           <div className="coverage-meter__head">
@@ -323,15 +332,24 @@ export function EngineAnalyzeBatch({
             {/* A run that has barely started still deserves a visible sliver. */}
             <i style={{ width: `${coveragePercent > 0 ? Math.max(coveragePercent, 1.5) : 0}%` }} />
           </div>
-          {remaining > 0 ? (
-            <p className="coverage-meter__next">
-              {libraryEta
+          <p className="coverage-meter__next">
+            {remaining > 0
+              ? libraryEta
                 ? `${remaining.toLocaleString()} positions left, about ${libraryEta} at this rate. Reviewing one game from the Library is much faster.`
-                : nextBatchLabel}
-            </p>
-          ) : null}
+                : (nextBatchLabel ?? '\u00a0')
+              : '\u00a0'}
+          </p>
         </div>
-      ) : null}
+      ) : (
+        <div aria-busy="true" className="coverage-meter coverage-meter--pending">
+          <div className="coverage-meter__head">
+            <span className="coverage-meter__value skeleton" />
+            <span className="coverage-meter__caption">Counting analyzed positions…</span>
+          </div>
+          <div className="coverage-meter__track" />
+          <p className="coverage-meter__next">{'\u00a0'}</p>
+        </div>
+      )}
       {plan.error ? (
         <PanelError error={plan.error} onRetry={() => void plan.refetch()} what="phase coverage" />
       ) : (
@@ -347,7 +365,15 @@ export function EngineAnalyzeBatch({
           {/* The rows are drawn before the numbers arrive so the block stands
               at its final height from the start and the buttons below it never
               move. Labels are the content; the counts fill in. */}
+          {/* One grid for every row, so all three tracks start and end at the
+              same x and the bars compare by length alone. */}
           <ul className="phase-coverage__rows">
+            <li aria-hidden="true" className="phase-coverage__row phase-coverage__row--head">
+              <span />
+              <span>Share of analyzed decisions</span>
+              <span className="phase-coverage__count">Count</span>
+              <span className="phase-coverage__share">%</span>
+            </li>
             {(phaseCoverage?.rows ?? PENDING_PHASE_ROWS).map((row) => (
               <li className="phase-coverage__row" key={row.phase}>
                 <span className="phase-coverage__label">{row.label}</span>
@@ -359,7 +385,10 @@ export function EngineAnalyzeBatch({
                 <span className="phase-coverage__count">
                   {phaseCoverage ? row.analyzed.toLocaleString() : null}
                 </span>
-                <span className="phase-coverage__share">
+                <span
+                  className="phase-coverage__share"
+                  title={phaseCoverage ? 'Share of all analyzed decisions' : undefined}
+                >
                   {phaseCoverage ? `${Math.round(row.share * 100)}%` : null}
                 </span>
               </li>

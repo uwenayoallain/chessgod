@@ -85,3 +85,62 @@ export function xForIndex(index: number, count: number, width: number): number {
   const span = Math.max(1, count - 1)
   return (Math.max(0, Math.min(index, span)) / span) * width
 }
+
+/**
+ * The move that produced a position, as a scoresheet writes it: "12. Qxd4"
+ * after White's move, "12... Qxd4" after Black's. Read off the FEN rather than
+ * the ply, because a line played out from a position can start with Black.
+ */
+export function plyLabel(fen: string, san: string | null | undefined, index: number): string {
+  if (!san) return 'Start'
+  const [, toMove, , , , fullmove] = fen.split(' ')
+  // Positions kept without the move counters number from the ply instead.
+  const counted = Number(fullmove)
+  if (!counted) {
+    const number = Math.max(1, Math.ceil(index / 2))
+    return toMove === 'w' ? `${number}... ${san}` : `${number}. ${san}`
+  }
+  return toMove === 'w' ? `${Math.max(1, counted - 1)}... ${san}` : `${counted}. ${san}`
+}
+
+/** White's evaluation in pawns, "+0.3", "-1.8", "+M3", or null when unknown. */
+export function formatWhiteEval(score: { type: 'cp' | 'mate'; value: number } | null): string {
+  if (!score) return 'not analyzed'
+  if (score.type === 'mate') return `${score.value < 0 ? '-' : '+'}M${Math.abs(score.value)}`
+  const pawns = score.value / 100
+  return `${pawns > 0 ? '+' : pawns < 0 ? '-' : ''}${Math.abs(pawns).toFixed(1)}`
+}
+
+/** The position under a pointer `offset` pixels into a graph `width` wide. */
+export function indexAtOffset(offset: number, width: number, count: number): number {
+  if (count <= 1 || width <= 0) return 0
+  const share = Math.max(0, Math.min(1, offset / width))
+  return Math.round(share * (count - 1))
+}
+
+/**
+ * Where a key moves the graph's cursor, or null for a key it ignores: arrows
+ * step one ply, Page Up/Down ten, Home/End to either end.
+ */
+export function stepIndex(key: string, current: number, count: number): number | null {
+  const last = Math.max(0, count - 1)
+  const clamp = (value: number) => Math.max(0, Math.min(last, value))
+  switch (key) {
+    case 'ArrowRight':
+    case 'ArrowUp':
+      return clamp(current + 1)
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      return clamp(current - 1)
+    case 'PageUp':
+      return clamp(current + 10)
+    case 'PageDown':
+      return clamp(current - 10)
+    case 'Home':
+      return 0
+    case 'End':
+      return last
+    default:
+      return null
+  }
+}

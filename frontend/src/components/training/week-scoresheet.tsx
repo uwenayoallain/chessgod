@@ -119,7 +119,8 @@ export function WeekScoresheet({ username }: { username: string }) {
         <p className="scoresheet__best">
           <Emblem name="crown" size={22} />
           <span>
-            Best win: {sheet.best_win.opponent} ({sheet.best_win.opponent_rating}),{' '}
+            Best win: {sheet.best_win.opponent}
+            {sheet.best_win.opponent_rating ? ` (${sheet.best_win.opponent_rating})` : ''},{' '}
             {shortOpeningName(sheet.best_win.opening) ?? 'no opening name'}
           </span>
         </p>
@@ -144,13 +145,20 @@ export function WeekScoresheet({ username }: { username: string }) {
                 {line.notation}
               </a>
               <span className="scoresheet__who">
-                <span>
-                  {line.opponent}
+                {/* The name gives way before the rating does: the rating is
+                    what the line is read for. */}
+                <span className="scoresheet__player">
+                  <span className="scoresheet__name" title={line.opponent}>
+                    {line.opponent}
+                  </span>
                   {line.opponent_rating ? (
-                    <span className="muted"> ({line.opponent_rating})</span>
+                    <span className="muted scoresheet__rating"> ({line.opponent_rating})</span>
                   ) : null}
                 </span>
-                <span className="muted scoresheet__opening">
+                <span
+                  className="muted scoresheet__opening"
+                  title={shortOpeningName(line.opening) ?? undefined}
+                >
                   {DAY.format(new Date(line.played_at))} ·{' '}
                   {shortOpeningName(line.opening) ?? line.time_class}
                 </span>

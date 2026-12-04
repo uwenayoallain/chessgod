@@ -51,6 +51,7 @@ import type {
   StudyTrainMode,
 } from '@/lib/training/study-types'
 import { useAppStore } from '@/store/app-store'
+import { plural } from '@/lib/plural'
 
 const CATEGORY_LABELS: Record<MasterPlaybook['category'], string> = {
   opening: 'Opening',
@@ -300,9 +301,8 @@ function ChapterBrowser({
               <div className="study-card__head">
                 <strong>{chapter.title}</strong>
                 <span className="muted study-card__evidence">
-                  {chapter.lines.length.toLocaleString()}{' '}
-                  {chapter.lines.length === 1 ? 'line' : 'lines'}
-                  {chapterDue > 0 ? `, ${chapterDue.toLocaleString()} moves due` : ''}
+                  {plural(chapter.lines.length, 'line')}
+                  {chapterDue > 0 ? `, ${plural(chapterDue, 'move')} due` : ''}
                 </span>
               </div>
               <span aria-hidden="true" className="study-card__chevron">

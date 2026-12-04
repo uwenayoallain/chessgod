@@ -46,10 +46,23 @@ const TIME_CLASS_WORDS: Record<string, string> = {
   blitz: 'blitz',
 }
 
-function ShareBar({ share, strong = false }: { share: number; strong?: boolean }) {
+function ShareBar({
+  share,
+  strong = false,
+  mark,
+}: {
+  share: number
+  strong?: boolean
+  /** A tick at this share: the phase's share of moves, to read the loss against. */
+  mark?: number
+}) {
+  const clamp = (value: number) => Math.max(0, Math.min(1, value)) * 100
   return (
     <span aria-hidden="true" className="points-lost__bar" data-strong={strong || undefined}>
-      <span style={{ width: `${Math.max(0, Math.min(1, share)) * 100}%` }} />
+      <span style={{ width: `${clamp(share)}%` }} />
+      {mark != null ? (
+        <i className="points-lost__mark" style={{ left: `${clamp(mark)}%` }} />
+      ) : null}
     </span>
   )
 }
@@ -154,13 +167,25 @@ export function WherePointsGo({
       {measured ? (
         <ul aria-label="Winning chances lost by phase" className="points-lost__rows">
           {data.phases.map((phase) => (
-            <li key={phase.phase}>
+            <li
+              key={phase.phase}
+              title={`${percent(phase.share_of_loss)} of the winning chances lost, ${percent(phase.share_of_moves)} of your moves`}
+            >
               <span>{PHASE_LABELS[phase.phase]}</span>
               <strong>{percent(phase.share_of_loss)}</strong>
-              <ShareBar share={phase.share_of_loss} strong={phase.phase !== 'opening'} />
+              <ShareBar
+                mark={phase.share_of_moves}
+                share={phase.share_of_loss}
+                strong={phase.phase !== 'opening'}
+              />
             </li>
           ))}
         </ul>
+      ) : null}
+      {measured ? (
+        <p className="muted points-lost__key">
+          The bar is the share of chances lost; the tick, the share of your moves.
+        </p>
       ) : null}
 
       {advice ? <p className="points-lost__text">{advice}</p> : null}

@@ -121,21 +121,40 @@ export function moveAccuracy(winBefore: number, winAfter: number): number {
 }
 
 /**
- * A side's accuracy over its judged moves, or null before anything is judged.
+ * Share of a side's moves that must be graded before its accuracy is shown.
+ * Twelve graded moves of ninety-six gave a confident "94.3" that was the
+ * average of the opening alone.
+ */
+export const ACCURACY_MIN_GRADED = 0.8
+
+export type SideAccuracy = {
+  /** Null until `ACCURACY_MIN_GRADED` of the side's moves are graded. */
+  accuracy: number | null
+  /** Moves with evaluations either side, so they count toward the accuracy. */
+  graded: number
+  /** Every move the side played in the line. */
+  total: number
+}
+
+/**
+ * A side's accuracy over its judged moves, with how many are judged so far.
  * Each move's chances before and after come from the evaluations either side
  * of it, from the mover's point of view; a best move counts as 100 whatever
  * the two searches say.
  */
-export function sideAccuracy(
+export function sideAccuracyReport(
   annotations: ReplayMoveAnnotation[],
   fenHistory: string[],
   analysisByFen: Record<string, CachedEngineAnalysis>,
   side: 'white' | 'black',
-): number | null {
-  let total = 0
+): SideAccuracy {
+  let sum = 0
   let judged = 0
+  let played = 0
   annotations.forEach((annotation, index) => {
-    if (moverOf(annotation) !== side || annotation.cpLoss == null) return
+    if (moverOf(annotation) !== side) return
+    played += 1
+    if (annotation.cpLoss == null) return
     const parentFen = fenHistory[index]
     const before = parentFen ? moverCpOf(parentFen, analysisByFen[parentFen]) : null
     const afterOpp = moverCpOf(annotation.fen, analysisByFen[annotation.fen])
@@ -144,10 +163,25 @@ export function sideAccuracy(
       annotation.cpLoss === 0
         ? 100
         : moveAccuracy(winningChances(before), winningChances(-afterOpp))
-    total += accuracy
+    sum += accuracy
     judged += 1
   })
-  return judged ? Math.round((total / judged) * 10) / 10 : null
+  const enough = judged > 0 && judged >= Math.ceil(played * ACCURACY_MIN_GRADED)
+  return {
+    accuracy: enough ? Math.round((sum / judged) * 10) / 10 : null,
+    graded: judged,
+    total: played,
+  }
+}
+
+/** A side's accuracy alone, or null until enough of its moves are graded. */
+export function sideAccuracy(
+  annotations: ReplayMoveAnnotation[],
+  fenHistory: string[],
+  analysisByFen: Record<string, CachedEngineAnalysis>,
+  side: 'white' | 'black',
+): number | null {
+  return sideAccuracyReport(annotations, fenHistory, analysisByFen, side).accuracy
 }
 
 /** The annotation of the move that led to `fen`, or null at the start of the line. */
