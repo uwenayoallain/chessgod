@@ -1113,13 +1113,29 @@ async function processQueue(interrupt = false) {
   startPositionTimeout()
 }
 
+/**
+ * Drop a main worker that failed, so the next search builds a fresh one
+ * instead of waiting on a dead worker again (the opponent's three tries each
+ * sat out the full play timeout on the same one). A worker lent to a review is
+ * left to the lease, which discards it when the review hands it back.
+ */
+function discardFailedMainEngine(failed: StockfishEngine) {
+  if (engine !== failed) return
+  if (mainLease?.engine === failed) {
+    mainLease.failed = true
+    return
+  }
+  discardMainEngine()
+}
+
 function ensureEngine() {
   if (engine) return engine
 
-  engine = new StockfishEngine({
+  const created: StockfishEngine = new StockfishEngine({
     onBestMove: (bestMove) => completeActiveAnalysis(bestMove),
+    onUnresponsive: () => discardFailedMainEngine(created),
     onError: (error) => {
-      if (mainLease && mainLease.engine === engine) mainLease.failed = true
+      discardFailedMainEngine(created)
       clearPositionTimeout()
       emitEngineEvent('engine_error', { error_message: error })
       const errorFen = activeFen
@@ -1217,8 +1233,8 @@ function ensureEngine() {
       }
     },
   })
-
-  return engine
+  engine = created
+  return created
 }
 
 export const useEngineStore = create<EngineState>((set, get) => ({

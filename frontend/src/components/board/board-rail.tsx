@@ -20,6 +20,26 @@ import { useTrainingMode } from '@/hooks/use-training-mode'
 import { useAppStore } from '@/store/app-store'
 import { useIsSparring } from '@/store/spar-store'
 
+/** Roles whose keyboard model uses the arrow keys (and Home/End) itself. */
+const ARROW_OWNING_ROLES =
+  '[role="slider"],[role="separator"],[role="spinbutton"],[role="scrollbar"],[role="listbox"],[role="menu"],[role="combobox"],[role="textbox"]'
+const NAVIGATION_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home'])
+
+/** Typing goes to the field, every key of it. */
+function isTextEntry(target: EventTarget | null) {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  )
+}
+
+/** A focused control that moves itself with the arrow keys keeps them. */
+function ownsArrowKeys(target: EventTarget | null) {
+  return target instanceof HTMLElement && target.closest(ARROW_OWNING_ROLES) != null
+}
+
 export function BoardRail({
   actions,
   loadedContextLabel,
@@ -59,12 +79,10 @@ export function BoardRail({
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (training.active) return
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
-      )
-        return
+      // A control that already answered the key (the eval graph stepping, a
+      // resize handle moving) or that owns the arrows itself keeps them.
+      if (e.defaultPrevented || isTextEntry(e.target)) return
+      if (NAVIGATION_KEYS.has(e.key) && ownsArrowKeys(e.target)) return
       if (e.key === 'ArrowLeft') {
         e.preventDefault()
         goBack()

@@ -52,6 +52,8 @@ export function takeBackSparringMove() {
 
   const targetNode = node
   spar.markUnrated()
+  // A stall belongs to the move taken back; the next reply starts afresh.
+  spar.setStalled(null)
   useEngineStore.getState().stop()
 
   if (spar.clocks && spar.clockSide && spar.turnStartedAt != null && spar.status === 'playing') {
@@ -209,6 +211,9 @@ export function useSparringController() {
     if (!playing || treeEpoch !== epoch || !isLeaf || !enabled) return
     if (sideToMove(currentFen) === userColor) return
     if (sparOutcome(fenHistory, userColor)) return
+    // A new reply search is under way: an earlier stall, even on this same
+    // position (taken back and the move played again), no longer stands.
+    if (useSparStore.getState().stalledFen != null) useSparStore.getState().setStalled(null)
 
     let cancelled = false
     const nodeId = currentNodeId

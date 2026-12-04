@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useMemo, useRef, useState } from 'react'
 
 import { getAnnotationAppearance } from '@/components/ui/annotation-icon'
 import {
@@ -12,10 +12,11 @@ import {
   stepIndex,
   xForIndex,
 } from '@/lib/analysis/eval-graph'
+import { mainLineLeafId } from '@/lib/analysis/active-line'
 import type { ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
 import { scoreToWhitePerspective } from '@/lib/stockfish/eval'
 import type { EngineScore } from '@/lib/stockfish/uci'
-import { useAppStore } from '@/store/app-store'
+import { useAppStore, type MoveNode } from '@/store/app-store'
 import { useEngineStore } from '@/store/engine-store'
 
 const WIDTH = 1000
@@ -28,6 +29,44 @@ function whiteScore(
 ): EngineScore | null {
   const top = analysisByFen[fen]?.lines?.find((line) => line.multipv === 1)
   return top ? scoreToWhitePerspective(top.score, fen) : null
+}
+
+/**
+ * The node behind each position of the plotted line, root first, or null when
+ * the tree does not hold that line (the graph was handed some other history).
+ * A position can repeat in a game, so stepping has to go by node: a jump by
+ * FEN lands on the first time the position occurred.
+ */
+function lineNodeIds(
+  nodes: Record<string, MoveNode>,
+  leafId: string,
+  fenHistory: string[],
+): string[] | null {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  let cursor: MoveNode | undefined = nodes[leafId]
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id)
+    ids.push(cursor.id)
+    cursor = cursor.parentId ? nodes[cursor.parentId] : undefined
+  }
+  ids.reverse()
+  if (ids.length !== fenHistory.length) return null
+  return ids.every((id, index) => nodes[id]?.fen === fenHistory[index]) ? ids : null
+}
+
+/**
+ * Where the hover readout sits for a pointer `percent` across the graph: its
+ * anchor slides from its own left edge at the start to its right edge at the
+ * end, so it stays inside the graph whatever its width and always spans the
+ * point under the pointer.
+ */
+function readoutPosition(percent: number): CSSProperties {
+  const share = Math.max(0, Math.min(100, percent))
+  return {
+    left: `calc(4px + (100% - 8px) * ${share / 100})`,
+    transform: `translateX(-${share}%)`,
+  }
 }
 
 function cpOf(score: EngineScore | null) {
@@ -49,6 +88,9 @@ export function EvalGraph({
   fenHistory: string[]
 }) {
   const currentFen = useAppStore((state) => state.currentFen)
+  const currentNodeId = useAppStore((state) => state.currentNodeId)
+  const nodes = useAppStore((state) => state.nodes)
+  const leafId = useAppStore((state) => mainLineLeafId(state.nodes, state.currentNodeId))
   const version = useEngineStore((state) => state.analysisVersion)
   const surface = useRef<HTMLDivElement>(null)
   const [hover, setHover] = useState<number | null>(null)
@@ -86,16 +128,23 @@ export function EvalGraph({
     // analysisVersion is the reactivity gate for the imperatively-read store.
   }, [annotations, fenHistory, version])
 
+  const nodeIds = useMemo(() => lineNodeIds(nodes, leafId, fenHistory), [nodes, leafId, fenHistory])
+
   if (fenHistory.length < 2) return null
 
   const count = fenHistory.length
-  const currentIndex = fenHistory.indexOf(currentFen)
+  const currentIndex = nodeIds ? nodeIds.indexOf(currentNodeId) : fenHistory.indexOf(currentFen)
   const cursorX = currentIndex >= 0 ? xForIndex(currentIndex, count, WIDTH) : null
   const describe = (index: number) =>
     `${plyLabel(fenHistory[index], sanByIndex.get(index), index)}, ${formatWhiteEval(scores[index] ?? null)}`
   const percentX = (index: number) => (xForIndex(index, count, WIDTH) / WIDTH) * 100
 
   function jumpTo(index: number) {
+    const nodeId = nodeIds?.[index]
+    if (nodeId) {
+      useAppStore.getState().jumpToNode(nodeId)
+      return
+    }
     const fen = fenHistory[index]
     // The graph plots the loaded game, so a jump lands on that game's node.
     if (fen) useAppStore.getState().jumpToFen(fen)
@@ -150,7 +199,8 @@ export function EvalGraph({
           className="eval-graph__marker"
           key={annotation.ply}
           style={{
-            left: `${(point.x / WIDTH) * 100}%`,
+            // Clamped like `top`, so the last ply's mark is not cut in half.
+            left: `clamp(6px, ${(point.x / WIDTH) * 100}%, calc(100% - 6px))`,
             top: `clamp(6px, ${(point.y / HEIGHT) * 100}%, calc(100% - 6px))`,
             background: getAnnotationAppearance(annotation.label!)?.tone ?? 'currentColor',
           }}
@@ -161,7 +211,7 @@ export function EvalGraph({
         <span
           aria-hidden="true"
           className="eval-graph__readout"
-          style={{ left: `clamp(4.5rem, ${percentX(hover)}%, calc(100% - 4.5rem))` }}
+          style={readoutPosition(percentX(hover))}
         >
           {describe(hover)}
         </span>
@@ -180,7 +230,10 @@ export function EvalGraph({
         onKeyDown={(event) => {
           const next = stepIndex(event.key, Math.max(0, currentIndex), count)
           if (next == null) return
+          // The board's own arrow keys listen on the document: without this
+          // one press would step the slider and the board both.
           event.preventDefault()
+          event.stopPropagation()
           jumpTo(next)
         }}
         onPointerLeave={() => setHover(null)}

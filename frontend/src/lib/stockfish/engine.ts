@@ -7,6 +7,11 @@ export type EngineCallbacks = {
   onReady: () => void
   onStatus: (status: EngineWorkerStatus) => void
   onError: (message: string) => void
+  /**
+   * A play search was told to stop and the worker did not answer even that:
+   * it is hung, and the owner should build a new one rather than search on it.
+   */
+  onUnresponsive?: () => void
 }
 
 type AnalyzeOptions = {
@@ -238,7 +243,9 @@ export class StockfishEngine {
             this.worker?.postMessage({ type: 'stop' } satisfies EngineWorkerCommand)
             timers.push(
               setTimeout(() => {
-                if (this.pendingPlay?.searchId === searchId) this.cancelPlay()
+                if (this.pendingPlay?.searchId !== searchId) return
+                this.cancelPlay()
+                this.callbacks.onUnresponsive?.()
               }, PLAY_STOP_GRACE_MS),
             )
           },

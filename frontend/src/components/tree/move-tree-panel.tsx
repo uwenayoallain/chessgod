@@ -13,11 +13,16 @@ export function MoveTreePanel() {
   const colorFilter = useAppStore((state) => state.colorFilter)
   const timeClassFilter = useAppStore((state) => state.timeClassFilter)
   const pushPosition = useAppStore((state) => state.pushPosition)
-  const { data, isLoading, isRefreshing, error } = useOpeningTree(
+  const { data, isLoading, isRefreshing, isPlaceholderData, error } = useOpeningTree(
     currentFen,
     colorFilter,
     timeClassFilter,
   )
+  // A failed refresh of a position already listed keeps its list: the moves
+  // shown are still this position's. Only a position with nothing of its own
+  // to show (no data, or the previous position's held over) shows the error.
+  const failedOutright = error != null && (data == null || isPlaceholderData)
+  const refreshFailed = error != null && !failedOutright
 
   return (
     <Card>
@@ -25,6 +30,11 @@ export function MoveTreePanel() {
         <h2>Your games from here</h2>
         <div className="panel-header__meta">
           {isRefreshing ? <span className="refresh-badge">Updating</span> : null}
+          {refreshFailed ? (
+            <span className="muted" role="status" title={error.message}>
+              Could not refresh
+            </span>
+          ) : null}
           <span className="muted">{plural(data?.total_games ?? 0, 'game')}</span>
         </div>
       </CardHeader>
@@ -43,7 +53,7 @@ export function MoveTreePanel() {
         <div className="panel-region move-tree__region">
           {isLoading ? (
             <PanelSkeleton label="Loading moves from this position" rowHeight={56} rows={6} />
-          ) : error ? (
+          ) : failedOutright ? (
             <PanelError error={error} what="your games from this position" />
           ) : data?.moves?.length === 0 ? (
             <EmptyState
