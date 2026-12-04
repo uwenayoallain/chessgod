@@ -1,4 +1,11 @@
-import { useEffect, useReducer, useState, type CSSProperties } from 'react'
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, Dumbbell, Microscope, RefreshCw, Volume2, VolumeX, X } from 'lucide-react'
@@ -8,6 +15,7 @@ import { LastWeekTeaser } from '@/components/training/week-scoresheet'
 import { isMuted, play, setMuted } from '@/lib/sound'
 import { revealSection } from '@/components/ui/collapsible-section'
 import { PanelSkeleton } from '@/components/ui/panel-skeleton'
+import { useGoalJustMet } from '@/hooks/use-goal-just-met'
 import { useImport } from '@/hooks/use-import'
 import type { PaginatedGames, WorkspaceGame } from '@/hooks/use-workspace-data'
 import {
@@ -164,7 +172,7 @@ export function TrainingChip({ username }: { username: string }) {
         className="training-chip__bar"
         data-met={profile.goal_met_today || undefined}
       >
-        <span style={{ width: `${goalProgress(profile) * 100}%` }} />
+        <span style={{ transform: `scaleX(${goalProgress(profile)})` }} />
       </span>
       <span className="sr-only-inline">
         {profile.streak}-day streak, level {profile.level} {profile.title}, {profile.today_xp} of{' '}
@@ -236,7 +244,8 @@ function RivalRace({ profile }: { profile: TrainingProfile }) {
             <TitlePiece title="Queen" />
           </span>
         ) : null}
-        <span className="race__piece" style={{ left: `${at * 87.5}%` }}>
+        {/* The piece is one square wide, so seven of its widths reach the last square. */}
+        <span className="race__piece" style={{ transform: `translateX(${at * 700}%)` }}>
           <TitlePiece
             side={who === 'you' ? 'w' : 'b'}
             title={who === 'you' && track.promoted ? 'Queen' : 'Pawn'}
@@ -396,7 +405,9 @@ function QuestList({
               <span className="quest__body">
                 <span className="quest__title">{quest.title}</span>
                 <span className="quest__bar" aria-hidden="true">
-                  <span style={{ width: `${(quest.progress / quest.target) * 100}%` }} />
+                  <span
+                    style={{ transform: `scaleX(${Math.min(1, quest.progress / quest.target)})` }}
+                  />
                 </span>
               </span>
               <span className="quest__count muted">
@@ -498,7 +509,11 @@ export function ChallengeList({ username }: { username: string }) {
                 <span className="quest__title">{challenge.title}</span>
                 <span className="muted challenge__description">{challenge.description}</span>
                 <span className="quest__bar" aria-hidden="true">
-                  <span style={{ width: `${(challenge.progress / challenge.target) * 100}%` }} />
+                  <span
+                    style={{
+                      transform: `scaleX(${Math.min(1, challenge.progress / challenge.target)})`,
+                    }}
+                  />
                 </span>
               </span>
               <span className="quest__count muted">
@@ -866,13 +881,19 @@ function WeekRank({ profile }: { profile: TrainingProfile }) {
   const run = currentRun(profile)
   // A frozen day holds the run, as it holds the streak; the queen still waits for today.
   const promoted = run >= profile.week.length
+  // Today's pawn lands (or promotes) only when it is earned in front of the player.
+  const fresh = useGoalJustMet(profile.goal_met_today)
   const caption = promoted
     ? 'Seven days in a row: your pawn promoted. Keep the streak to keep the queen.'
     : run
       ? `${run} of 7 days in a row. Make it 7 and your pawn promotes.`
       : "Meet today's goal to put a pawn on the board."
   return (
-    <figure className="week-rank-figure" data-promoted={promoted || undefined}>
+    <figure
+      className="week-rank-figure"
+      data-fresh={fresh || undefined}
+      data-promoted={promoted || undefined}
+    >
       <ol aria-label="The last seven days" className="week-rank">
         {profile.week.map((day, index) => {
           const met = day.xp >= profile.daily_goal
@@ -1147,6 +1168,8 @@ function SoundSwitch() {
 }
 
 const FLIGHT_MS = 700
+// Matches the .xp-flight animation-delay: the toast settles in first.
+const FLIGHT_DELAY_MS = 240
 
 /**
  * XP banked: a gold token leaves the toast and lands in the header chip,
@@ -1164,7 +1187,7 @@ function XpFlight({ from, xp }: { from: HTMLElement | null; xp: string }) {
     const x = start.left + start.width / 2
     const y = start.top + start.height / 2
     setPath({ x, y, dx: end.left + end.width / 2 - x, dy: end.top + end.height / 2 - y })
-    const timer = window.setTimeout(landed, FLIGHT_MS)
+    const timer = window.setTimeout(landed, FLIGHT_DELAY_MS + FLIGHT_MS)
     return () => window.clearTimeout(timer)
   }, [from, landed])
   if (!path) return null
@@ -1189,26 +1212,47 @@ function XpFlight({ from, xp }: { from: HTMLElement | null; xp: string }) {
   )
 }
 
-const TOAST_EXIT_MS = 160
+export const TOAST_EXIT_MS = 160
+
+function subscribeVisibility(onChange: () => void) {
+  document.addEventListener('visibilitychange', onChange)
+  return () => document.removeEventListener('visibilitychange', onChange)
+}
 
 function Toast({ item }: { item: Celebration }) {
   const dismiss = useTrainingStore((state) => state.dismiss)
   const [leaving, setLeaving] = useState(false)
+  const [held, setHeld] = useState(false)
   const [self, setSelf] = useState<HTMLLIElement | null>(null)
+  // A toast nobody could see, or one under the pointer, keeps its time.
+  const hidden = useSyncExternalStore(
+    subscribeVisibility,
+    () => document.hidden,
+    () => false,
+  )
+  const remaining = useRef(LIFETIME_MS[item.kind] - TOAST_EXIT_MS)
   useEffect(() => {
-    // Fade out briefly before leaving, so the stack does not jump.
-    const fade = window.setTimeout(() => setLeaving(true), LIFETIME_MS[item.kind] - TOAST_EXIT_MS)
-    const timer = window.setTimeout(() => dismiss(item.id), LIFETIME_MS[item.kind])
+    if (leaving || held || hidden) return
+    const started = Date.now()
+    const timer = window.setTimeout(() => setLeaving(true), Math.max(0, remaining.current))
     return () => {
-      window.clearTimeout(fade)
       window.clearTimeout(timer)
+      remaining.current -= Date.now() - started
     }
-  }, [dismiss, item.id, item.kind])
+  }, [held, hidden, leaving])
+  useEffect(() => {
+    if (!leaving) return
+    // The exit plays before the toast leaves the stack, however it was closed.
+    const timer = window.setTimeout(() => dismiss(item.id), TOAST_EXIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [dismiss, item.id, leaving])
   return (
     <li
       className="celebration"
       data-kind={item.kind}
       data-leaving={leaving || undefined}
+      onPointerEnter={() => setHeld(true)}
+      onPointerLeave={() => setHeld(false)}
       ref={setSelf}
     >
       {item.kind === 'xp' ? <XpFlight from={self} xp={item.title} /> : null}
@@ -1221,7 +1265,7 @@ function Toast({ item }: { item: Celebration }) {
         <button
           aria-label="Dismiss"
           className="celebration__close"
-          onClick={() => dismiss(item.id)}
+          onClick={() => setLeaving(true)}
           type="button"
         >
           <X size={12} />
@@ -1247,6 +1291,7 @@ export function Celebrations() {
 }
 
 const PROMOTION_MS = 5200
+export const PROMOTION_EXIT_MS = 160
 
 /**
  * A new title, played as chess plays it: the old piece marches up a file of
@@ -1255,24 +1300,39 @@ const PROMOTION_MS = 5200
  */
 function PromotionMoment() {
   const promotion = useTrainingStore((state) => state.promotion)
-  const clear = useTrainingStore((state) => state.clearPromotion)
+  const clearPromotion = useTrainingStore((state) => state.clearPromotion)
+  // The promotion fades before it goes, rather than vanishing mid-burst.
+  const [closing, setClosing] = useState<typeof promotion>(null)
+  const isClosing = closing != null && closing === promotion
+  const clear = () => setClosing(promotion)
+  useEffect(() => {
+    if (!isClosing) return
+    const timer = window.setTimeout(clearPromotion, PROMOTION_EXIT_MS)
+    return () => window.clearTimeout(timer)
+  }, [clearPromotion, isClosing])
   useEffect(() => {
     if (!promotion) return
-    const timer = window.setTimeout(clear, PROMOTION_MS)
+    const close = () => setClosing(promotion)
+    const timer = window.setTimeout(close, PROMOTION_MS)
     function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') clear()
+      if (event.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener('keydown', onKey)
     }
-  }, [clear, promotion])
+  }, [promotion])
   if (!promotion) return null
   const at = TITLE_LADDER.findIndex((step) => step.title === promotion.to)
   const after = at >= 0 ? TITLE_LADDER[at + 1] : undefined
   return (
-    <div className="promotion" onClick={clear} role="presentation">
+    <div
+      className="promotion"
+      data-closing={isClosing || undefined}
+      onClick={clear}
+      role="presentation"
+    >
       <div
         aria-label={
           promotion.preview
@@ -1398,7 +1458,7 @@ function TitleLadder({ profile }: { profile: TrainingProfile }) {
           aria-hidden="true"
           className="title-ladder__bar"
           style={
-            { '--share': `${Math.round(titleShare(profile, next) * 100)}%` } as React.CSSProperties
+            { '--share': Math.round(titleShare(profile, next) * 100) / 100 } as React.CSSProperties
           }
         />
       ) : null}

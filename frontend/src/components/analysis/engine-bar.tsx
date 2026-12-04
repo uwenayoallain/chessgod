@@ -38,7 +38,7 @@ export function EngineBar() {
       <div
         className="engine-bar__stack"
         aria-label={`White evaluation share ${Math.round(whitePercent)} percent`}
-        style={{ '--black-percent': `${100 - whitePercent}%` } as React.CSSProperties}
+        style={{ '--black-share': (100 - whitePercent) / 100 } as React.CSSProperties}
       >
         <div className="engine-bar__black" />
         <div className="engine-bar__white" />

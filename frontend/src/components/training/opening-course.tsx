@@ -46,7 +46,7 @@ function ProgressBar({ value, label }: { value: number; label: string }) {
       className="course-bar"
       role="progressbar"
     >
-      <span style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }} />
+      <span style={{ transform: `scaleX(${Math.max(0, Math.min(1, value))})` }} />
     </span>
   )
 }
@@ -520,6 +520,7 @@ export function OpeningCourse({
           <button
             aria-pressed={color === value}
             className="course-tabs__tab"
+            data-side={value}
             key={value}
             onClick={() => setColor(value)}
             type="button"

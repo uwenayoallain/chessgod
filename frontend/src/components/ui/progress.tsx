@@ -11,7 +11,10 @@ export function Progress({ value }: ProgressProps) {
       aria-valuenow={value}
       role="progressbar"
     >
-      <div className="progress__value" style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+      <div
+        className="progress__value"
+        style={{ transform: `scaleX(${Math.max(0, Math.min(100, value)) / 100})` }}
+      />
     </div>
   )
 }
