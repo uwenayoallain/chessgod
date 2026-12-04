@@ -2,7 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vite-plus/test'
 
 import { RetryMistakes, useRetryStore } from '@/components/analysis/retry-mistakes'
 import { SparringPanel } from '@/components/sparring/sparring-panel'
@@ -57,6 +57,43 @@ describe('BoardRail', () => {
     expect((button as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(button)
     expect(onClear).toHaveBeenCalledOnce()
+  })
+
+  it('leaves the arrow keys and Home to a control that owns them', () => {
+    const goBack = vi.fn()
+    const goForward = vi.fn()
+    const resetToStart = vi.fn()
+    const original = useAppStore.getState()
+    useAppStore.setState({ goBack, goForward, resetToStart })
+    onTestFinished(() =>
+      useAppStore.setState({
+        goBack: original.goBack,
+        goForward: original.goForward,
+        resetToStart: original.resetToStart,
+      }),
+    )
+    render(
+      <>
+        <BoardRail />
+        <div aria-label="Graph" aria-valuenow={0} role="slider" tabIndex={0} />
+        <div aria-label="Resize" role="separator" tabIndex={0} />
+        <div data-testid="handled" onKeyDown={(event) => event.preventDefault()} tabIndex={0} />
+      </>,
+    )
+
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight' })
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'Home' })
+    fireEvent.keyDown(screen.getByTestId('handled'), { key: 'ArrowRight' })
+    expect(goBack).not.toHaveBeenCalled()
+    expect(goForward).not.toHaveBeenCalled()
+    expect(resetToStart).not.toHaveBeenCalled()
+
+    // Anywhere else the board still answers.
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    fireEvent.keyDown(document.body, { key: 'Home' })
+    expect(goForward).toHaveBeenCalledOnce()
+    expect(resetToStart).toHaveBeenCalledOnce()
   })
 })
 

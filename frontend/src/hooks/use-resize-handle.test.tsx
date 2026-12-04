@@ -76,3 +76,20 @@ it('writes the CSS variable while dragging and commits once on release', () => {
   expect(onCommit).toHaveBeenCalledTimes(1)
   expect(onCommit).toHaveBeenCalledWith(600)
 })
+
+it("keeps its keys from the board's document shortcuts", () => {
+  const onDocument = vi.fn()
+  document.addEventListener('keydown', onDocument)
+  try {
+    render(<Harness onCommit={() => {}} renders={() => {}} />)
+    const handle = screen.getByRole('separator', { name: 'Resize the sidebar' })
+    fireEvent.keyDown(handle, { key: 'Home' })
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(onDocument).not.toHaveBeenCalled()
+    // A key the handle does not use still reaches the page.
+    fireEvent.keyDown(handle, { key: 'f' })
+    expect(onDocument).toHaveBeenCalledOnce()
+  } finally {
+    document.removeEventListener('keydown', onDocument)
+  }
+})
