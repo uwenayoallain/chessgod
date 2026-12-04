@@ -11,6 +11,7 @@ import httpx
 import psutil
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 
 from app.body_limit import BodyLimitMiddleware
 from sqlalchemy import event
@@ -405,6 +406,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="ChessGod", version="0.1.0", lifespan=lifespan)
 app.add_middleware(BodyLimitMiddleware)
+# A Review landing pulled 486KB of JSON (the two repertoires alone 459KB, 17KB
+# each gzipped). Cloudflare recompresses for the public site, but the tunnel's
+# upload from the laptop and local use paid full size. The SSE import stream is
+# left alone by Starlette's GZip.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
