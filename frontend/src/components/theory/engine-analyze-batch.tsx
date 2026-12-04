@@ -17,17 +17,19 @@ import {
 } from '@/components/theory/autopilot-preference'
 import { getReplayTimedOutFens, isReplayTimedOutFen, useEngineStore } from '@/store/engine-store'
 
-type UnanalyzedFenResponse = {
+type CoverageResponse = {
+  candidate_count: number
+  analyzed_count: number
+  missing_count: number
+  min_depth: number
+  review_depth: number
+  min_user_rating: number
+  selected_decision_pairs_by_phase?: Record<string, number>
+}
+
+type UnanalyzedFenResponse = CoverageResponse & {
   fens: string[]
   fen_depths?: Record<string, number>
-  candidate_count?: number
-  analyzed_count?: number
-  missing_count?: number
-  limit?: number
-  min_depth?: number
-  min_user_rating?: number
-  selection_strategy?: string
-  selected_decision_pairs_by_phase?: Record<string, number>
 }
 
 const AUTOPILOT_BATCH_LIMIT = 24
@@ -90,7 +92,7 @@ export function EngineAnalyzeBatch({
   timeClass: string | null
   username: string
 }) {
-  const [coverage, setCoverage] = useState<UnanalyzedFenResponse | null>(null)
+  const [coverage, setCoverage] = useState<CoverageResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [browserAnalysisEnabled, setBrowserAnalysisEnabled] = useState(readAutopilotPreference)
   const [browserAnalysisFailures, setBrowserAnalysisFailures] = useState(0)
@@ -146,6 +148,10 @@ export function EngineAnalyzeBatch({
     progress.perMinute && progress.perMinute > 0 && remaining > 0
       ? formatDuration((remaining / progress.perMinute) * 60)
       : null
+  const remainingLabel =
+    remaining > 0
+      ? `${remaining.toLocaleString()} positions left to analyze${libraryEta ? `, about ${libraryEta} at this rate` : ''}.`
+      : '\u00a0'
 
   async function queueNextImportedGameBatch(signal: AbortSignal) {
     const response = await api.post<UnanalyzedFenResponse>(
@@ -186,27 +192,27 @@ export function EngineAnalyzeBatch({
   }, [browserAnalysisEnabled])
 
   useEffect(() => {
-    let cancelled = false
+    const controller = new AbortController()
+    setCoverage(null)
     void api
-      .get<UnanalyzedFenResponse>('/api/games/unanalyzed-fens', {
+      .get<CoverageResponse>('/api/games/coverage', {
+        signal: controller.signal,
         params: {
           username,
           color,
           time_class: timeClass ?? undefined,
           min_depth: GAME_REVIEW_DEPTH,
-          limit: AUTOPILOT_BATCH_LIMIT,
         },
       })
       .then((response) => {
-        if (!cancelled) setCoverage(response.data)
+        // A batch may have already supplied counts and a phase breakdown.
+        if (!controller.signal.aborted) setCoverage((current) => current ?? response.data)
       })
       .catch(() => {
         // Coverage is supporting context; the start action reports actionable
         // failures if analysis itself cannot run.
       })
-    return () => {
-      cancelled = true
-    }
+    return () => controller.abort()
   }, [color, timeClass, username])
 
   useEffect(() => {
@@ -337,11 +343,9 @@ export function EngineAnalyzeBatch({
             />
           </div>
           <p className="coverage-meter__next">
-            {remaining > 0
-              ? libraryEta
-                ? `${remaining.toLocaleString()} positions left, about ${libraryEta} at this rate. Reviewing one game from the Library is much faster.`
-                : (nextBatchLabel ?? '\u00a0')
-              : '\u00a0'}
+            <span>{remainingLabel}</span>
+            <br />
+            <span>{nextBatchLabel ?? '\u00a0'}</span>
           </p>
         </div>
       ) : (
@@ -351,7 +355,11 @@ export function EngineAnalyzeBatch({
             <span className="coverage-meter__caption">Counting analyzed positions…</span>
           </div>
           <div className="coverage-meter__track" />
-          <p className="coverage-meter__next">{'\u00a0'}</p>
+          <p className="coverage-meter__next">
+            {'\u00a0'}
+            <br />
+            {'\u00a0'}
+          </p>
         </div>
       )}
       {plan.error ? (

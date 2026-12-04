@@ -17,6 +17,14 @@ import * as engineStore from '@/store/engine-store'
 import { EngineAnalyzeBatch } from './engine-analyze-batch'
 
 const KEY = 'chessgod.analysisAutopilot'
+const COVERAGE = {
+  candidate_count: 40,
+  analyzed_count: 30,
+  missing_count: 10,
+  min_depth: 20,
+  review_depth: 20,
+  min_user_rating: 1000,
+}
 
 function render(component: ReactElement) {
   // These tests exercise batch scheduling, not plan fetching. Provide the real
@@ -30,6 +38,109 @@ function render(component: ReactElement) {
     ),
   })
 }
+
+it('loads only coverage until browser analysis starts, then shows the batch mix', async () => {
+  const originalQueue = engineStore.useEngineStore.getState().queueReplayAnalysis
+  const queue = vi.fn().mockResolvedValue(1)
+  engineStore.useEngineStore.setState({ queueReplayAnalysis: queue, replayQueueActive: false })
+  const get = vi.spyOn(api, 'get').mockResolvedValue({ data: COVERAGE })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      ...COVERAGE,
+      analyzed_count: 32,
+      missing_count: 8,
+      fens: ['next-position'],
+      selected_decision_pairs_by_phase: { endgame: 1, opening: 2 },
+    },
+  })
+  try {
+    render(<EngineAnalyzeBatch username="tester" color="white" timeClass="blitz" />)
+    await screen.findByText('10 positions left to analyze.')
+    expect(get).toHaveBeenCalledWith('/api/games/coverage', {
+      signal: expect.objectContaining({ aborted: false }),
+      params: { username: 'tester', color: 'white', time_class: 'blitz', min_depth: 20 },
+    })
+    expect(get.mock.calls.map(([path]) => path)).not.toContain('/api/games/unanalyzed-fens')
+    expect(post).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Next up/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze my games' }))
+    await screen.findByText('Next up: 1 endgame, 2 opening positions.')
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      '/api/games/unanalyzed-fens',
+      expect.objectContaining({ exclude_fens: expect.any(Array) }),
+      expect.objectContaining({ params: expect.objectContaining({ limit: 24, color: 'white' }) }),
+    )
+    expect(screen.getByText('8 positions left to analyze.')).toBeTruthy()
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('80')
+    expect(queue).toHaveBeenCalledOnce()
+  } finally {
+    cleanup()
+    engineStore.useEngineStore.setState({ queueReplayAnalysis: originalQueue })
+  }
+})
+
+it('aborts obsolete coverage requests on scope change and unmount', async () => {
+  let finish!: (response: { data: typeof COVERAGE }) => void
+  const get = vi.spyOn(api, 'get').mockImplementation((path, options) => {
+    if (path !== '/api/games/coverage') return Promise.resolve({ data: undefined })
+    if (options?.params.color === 'white') {
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    }
+    return Promise.resolve({ data: { ...COVERAGE, analyzed_count: 35, missing_count: 5 } })
+  })
+  const coverageCalls = () => get.mock.calls.filter(([path]) => path === '/api/games/coverage')
+  const { rerender, unmount } = render(
+    <EngineAnalyzeBatch username="tester" color="white" timeClass="blitz" />,
+  )
+  const firstSignal = coverageCalls()[0][1]?.signal
+  rerender(<EngineAnalyzeBatch username="tester" color="black" timeClass="blitz" />)
+  expect(firstSignal?.aborted).toBe(true)
+  await screen.findByText('5 positions left to analyze.')
+  await act(async () => finish({ data: COVERAGE }))
+  expect(screen.queryByText('10 positions left to analyze.')).toBeNull()
+
+  const secondSignal = coverageCalls()[1][1]?.signal
+  unmount()
+  expect(secondSignal?.aborted).toBe(true)
+})
+
+it('keeps an autopilot batch when the initial coverage response arrives later', async () => {
+  window.localStorage.setItem(KEY, 'true')
+  const originalQueue = engineStore.useEngineStore.getState().queueReplayAnalysis
+  engineStore.useEngineStore.setState({
+    queueReplayAnalysis: vi.fn().mockResolvedValue(1),
+    replayQueueActive: false,
+  })
+  let finish!: (response: { data: typeof COVERAGE }) => void
+  vi.spyOn(api, 'get').mockImplementation((path) => {
+    if (path !== '/api/games/coverage') return Promise.resolve({ data: undefined })
+    return new Promise((resolve) => {
+      finish = resolve
+    })
+  })
+  vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      ...COVERAGE,
+      analyzed_count: 35,
+      missing_count: 5,
+      fens: ['next-position'],
+      selected_decision_pairs_by_phase: { middlegame: 2 },
+    },
+  })
+  try {
+    render(<EngineAnalyzeBatch username="tester" color="both" timeClass="rapid_blitz" />)
+    await screen.findByText('Next up: 2 middlegame positions.')
+    await act(async () => finish({ data: COVERAGE }))
+    expect(screen.getByText('Next up: 2 middlegame positions.')).toBeTruthy()
+    expect(screen.getByText('5 positions left to analyze.')).toBeTruthy()
+  } finally {
+    cleanup()
+    engineStore.useEngineStore.setState({ queueReplayAnalysis: originalQueue })
+  }
+})
 
 it.each(['pause', 'unmount', 'scope'])(
   'ignores an obsolete batch response after %s',

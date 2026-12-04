@@ -6,20 +6,26 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import event, literal, null, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.database import get_db
+from app.engine_contract import GAME_REVIEW_DEPTH
 from app.models.analysis import AnalysisResult
 from app.models.base import Base
 from app.models.game import Game
 from app.models.game_position import GamePosition
-from app.models.position import Position
+from app.models.position import Position, compute_position_material
 from app.models.position_outcome import PositionOutcome
 from app.routers import games as games_router
 from app.routers.games import (
     _DecisionPairTarget,
+    _analysis_phase,
+    _board_phase,
     _is_storable_fen,
     _member_of,
     _not_member_of,
@@ -28,7 +34,9 @@ from app.routers.games import (
     _QueueScope,
     unanalyzed_fens,
 )
+from app.services import swr
 from app.services.cache import get_shared_cache
+from app.services.improvement import invalidate_improvement_caches
 
 _WALK = "SELECT min(games.played_at)"
 
@@ -93,7 +101,23 @@ async def library(tmp_path):
 
     yield session_factory, walks
     await asyncio.gather(*list(games_router._pool_flights.values()), return_exceptions=True)
+    await asyncio.gather(*list(swr._refreshes.values()), return_exceptions=True)
     await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def coverage_client(library):
+    session_factory, _ = library
+    app = FastAPI()
+    app.include_router(games_router.router, prefix="/api/games")
+
+    async def library_session():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = library_session
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        yield client
 
 
 async def _ask(session_factory, **overrides) -> dict:
@@ -114,6 +138,133 @@ async def _search(session_factory, fens) -> None:
             for fen in fens
         )
         await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_coverage_counts_distinct_positions_without_building_a_pool(
+    library, coverage_client, monkeypatch,
+) -> None:
+    session_factory, walks = library
+
+    async def unexpected_walk(self):
+        pytest.fail("Coverage started building a queue pool")
+
+    monkeypatch.setattr(_QueueReader, "build_pool", unexpected_walk)
+    await _search(session_factory, ["g1-p40"])
+    async with session_factory() as session:
+        other_game = _game(11)
+        other_game.user_color = "black"
+        other_game.time_class = "rapid"
+        session.add_all([
+            other_game,
+            Position(id=41, fen="black-rapid-position"),
+            GamePosition(game_id=11, position_id=41, ply=0),
+            GamePosition(game_id=2, position_id=1, ply=44),
+            AnalysisResult(position_id=1, depth=22, best_move_uci="e2e4", best_move_san="e4"),
+            AnalysisResult(position_id=3, depth=18, best_move_uci="e2e4", best_move_san="e4"),
+            AnalysisResult(position_id=4, depth=22, multipv_rank=2,
+                           best_move_uci="e2e4", best_move_san="e4"),
+            PositionOutcome(position_id=1, white_result=1, reason="checkmate"),
+            PositionOutcome(position_id=2, white_result=0, reason="stalemate"),
+        ])
+        await session.commit()
+
+    response = await coverage_client.get("/api/games/coverage", params={
+        "username": "tester", "color": "white", "time_class": "blitz",
+        "min_depth": 20, "min_user_rating": 1100,
+    })
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "candidate_count": 40, "analyzed_count": 2, "missing_count": 38,
+        "min_depth": 20, "review_depth": GAME_REVIEW_DEPTH, "min_user_rating": 1100,
+    }
+    assert not walks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalidate_by", ["expiry", "import"])
+async def test_coverage_serves_stale_counts_and_refreshes(
+    library, coverage_client, monkeypatch, invalidate_by,
+) -> None:
+    session_factory, _ = library
+    await _search(session_factory, [f"g{game}-p{ply}" for game in range(1, 11) for ply in range(40, 44)])
+    params = {"username": "tester", "time_class": "rapid_blitz", "min_depth": 20}
+    first = (await coverage_client.get("/api/games/coverage", params=params)).json()
+    assert (first["candidate_count"], first["missing_count"]) == (40, 0)
+
+    async with session_factory() as session:
+        session.add_all([
+            Position(id=41, fen="unpaired-position"),
+            GamePosition(game_id=1, position_id=41, ply=45),
+        ])
+        await session.commit()
+    if invalidate_by == "import":
+        await invalidate_improvement_caches("tester")
+    else:
+        cache = get_shared_cache()
+        [fresh_key] = [key for key in cache._local if key.startswith("coverage:v3:")]
+        cache._remove_local(fresh_key)
+
+    allow_publication = asyncio.Event()
+    publish = swr._publish
+
+    async def hold_publication(*args):
+        await allow_publication.wait()
+        await publish(*args)
+
+    monkeypatch.setattr(swr, "_publish", hold_publication)
+    batch_waiting = asyncio.Event()
+    revalidate = games_router.stale_while_revalidate
+
+    async def observe_revalidation(*args, **kwargs):
+        if kwargs["require_fresh"]:
+            batch_waiting.set()
+        return await revalidate(*args, **kwargs)
+
+    monkeypatch.setattr(games_router, "stale_while_revalidate", observe_revalidation)
+    batch_request = None
+    try:
+        replies = await asyncio.wait_for(asyncio.gather(*(
+            coverage_client.get("/api/games/coverage", params=params) for _ in range(2)
+        )), timeout=2)
+        assert [reply.json() for reply in replies] == [first, first]
+        assert len(swr._refreshes) == 1
+        if invalidate_by == "import":
+            batch_request = asyncio.create_task(_ask(session_factory))
+            await asyncio.wait_for(batch_waiting.wait(), timeout=2)
+            assert not batch_request.done()
+    finally:
+        allow_publication.set()
+        await asyncio.gather(*list(swr._refreshes.values()))
+        if batch_request is not None:
+            batch = await batch_request
+
+    updated = (await coverage_client.get("/api/games/coverage", params=params)).json()
+    assert updated == {**first, "candidate_count": 41, "missing_count": 1}
+    if batch_request is not None:
+        assert batch["candidate_count"] == 41
+        assert batch["fens"] == ["unpaired-position"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("fen", "ply"), [
+    ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -", 20),
+    ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -", 21),
+    ("1k6/8/8/8/8/8/2B5/R3K2r w - -", 21),
+    ("1k6/8/8/8/8/8/2B5/R3K1nr w - -", 22),
+    ("1k6/8/8/8/8/8/8/4K3 w - -", 22),
+])
+async def test_board_phase_agrees_with_fen_with_or_without_material(library, fen, ply) -> None:
+    session_factory, _ = library
+    computed = _board_phase(literal(fen), null(), literal(ply), dialect="sqlite")
+    persisted = _board_phase(
+        literal(fen), literal(compute_position_material(fen)), literal(ply), dialect="sqlite"
+    )
+    async with session_factory() as session:
+        row = (await session.execute(select(computed, persisted))).one()
+    expected = _analysis_phase(ply, fen)
+    assert tuple(row) == (expected, expected)
 
 
 @pytest.mark.asyncio

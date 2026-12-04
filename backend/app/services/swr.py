@@ -94,9 +94,10 @@ async def stale_while_revalidate(
     fresh_ttl: float,
     last_ttl: float = 86_400.0,
     force_refresh: bool = False,
+    require_fresh: bool = False,
     session_factory: Callable[[], AbstractAsyncContextManager[AsyncSession]] | None = None,
 ) -> Any:
-    """Reuse an in-flight build and serve the stale result when available."""
+    """Reuse an in-flight build and serve the stale result when accepted."""
     cache = get_shared_cache()
     last_key = last_key.lower()
     if force_refresh:
@@ -132,7 +133,7 @@ async def stale_while_revalidate(
             return await build(session)
         session_factory = async_sessionmaker(engine, expire_on_commit=False)
 
-    last = await cache.get_json(last_key)
+    last = None if require_fresh else await cache.get_json(last_key)
     flight_key = (fresh_key, last_generation)
     running = _refreshes.get(flight_key)
     if running is not None:

@@ -46,6 +46,7 @@ from app.models.position import Position
 from app.models.position_outcome import PositionOutcome
 from app.services import threats
 from app.services.cache import get_shared_cache
+from app.services.swr import stale_while_revalidate
 from app.utils.fen import normalize_fen
 from app.services.game_scope import (
     player_rating_floor,
@@ -71,6 +72,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 _COVERAGE_TTL_SECONDS = 300.0  # a progress label; imports clear it
+_COVERAGE_LAST_TTL_SECONDS = 7 * 86_400.0
 _RECENT_DECISION_OVERFETCH = 16
 _MIN_RECENT_DECISIONS = 200
 # How many games one page of the walk covers. Adaptive: see collect_pairs.
@@ -157,7 +159,7 @@ def _analysis_phase(ply: int, fen: str) -> str:
     return "endgame" if non_pawn_value <= 13 else "middlegame"
 
 
-def _board_phase(fen_column, ply_column, *, dialect: str):
+def _board_phase(fen_column, material_column, ply_column, *, dialect: str):
     """The game phase of a decision, as SQL rather than as Python.
 
     `_analysis_phase` decides this in Python, but by then the candidate pool is
@@ -167,9 +169,8 @@ def _board_phase(fen_column, ply_column, *, dialect: str):
     to. Computing the phase in the query lets each phase be given its own share
     of the page.
 
-    Mirrors `_COVERAGE_SQL`: ply alone before the opening ends, then non-pawn
-    material, counted by deleting each piece letter from the board placement and
-    measuring how much shorter the string got.
+    Use the stored material after the opening. For legacy rows with NULL
+    material, count pieces in the FEN's board placement.
     """
 
     if dialect == "postgresql":
@@ -183,7 +184,7 @@ def _board_phase(fen_column, ply_column, *, dialect: str):
     )
     return case(
         (ply_column <= _OPENING_MAX_PLY, "opening"),
-        (material <= _ENDGAME_MATERIAL, "endgame"),
+        (func.coalesce(material_column, material) <= _ENDGAME_MATERIAL, "endgame"),
         else_="middlegame",
     )
 
@@ -792,10 +793,10 @@ class _QueueScope:
     min_depth: int
     min_user_rating: int
     # Bring pairs to the review depth rather than to their deepest side.
-    review_band: bool
-    excluded_fens: tuple[str, ...]
+    review_band: bool = False
+    excluded_fens: tuple[str, ...] = ()
     # How many decision pairs a walk of the library aims to hold.
-    pair_target: int
+    pair_target: int = 0
 
     def game_filters(self) -> list:
         filters = [
@@ -870,61 +871,78 @@ class _QueueReader:
             AnalysisResult.multipv_rank == 1,
         ).exists()
 
-    async def coverage_counts(self) -> tuple[int, int]:
-        """How many of the player's positions there are, and how many are resolved.
+    def coverage_statement(self):
+        if self.dialect == "postgresql":
+            # Keep this as an indexed read per scoped game. Without OFFSET 0,
+            # Postgres flattened the join and scanned all 3M game positions
+            # even for a scope containing only a few hundred games.
+            game_positions = (
+                select(GamePosition.position_id)
+                .where(GamePosition.game_id == Game.id)
+                .correlate(Game)
+                .offset(0)
+                .lateral()
+            )
+            candidates = select(game_positions.c.position_id).select_from(Game).join(
+                game_positions, literal(True)
+            )
+        else:
+            candidates = select(GamePosition.position_id).join(Game, Game.id == GamePosition.game_id)
+        candidate_ids = candidates.where(*self.filters).subquery()
 
-        The counts scan every game_position of the user (seconds at millions
-        of rows) and only exist for the progress label, so they are cached
-        briefly: the browser autopilot polls this endpoint every 30s.
-        """
-
-        scope = self.scope
-        cache = get_shared_cache()
-        cache_key = await cache.versioned_key(
-            f"coverage:v3:{scope.username}:{scope.color}:{scope.time_class}:"
-            f"{scope.min_depth}:{scope.min_user_rating}"
-        )
-        cached_counts = await cache.get_json(cache_key)
-        if cached_counts is not None:
-            return int(cached_counts[0]), int(cached_counts[1])
-        analyzed_positions = (
-            select(AnalysisResult.position_id)
-            .where(
+        # Join raw evidence and deduplicate only positions in this scope.
+        # A position can have several qualifying depths and a terminal outcome.
+        analyzed_positions = union_all(
+            select(AnalysisResult.position_id).where(
                 AnalysisResult.engine == ENGINE_NAME,
                 AnalysisResult.engine_version == ENGINE_VERSION,
-                AnalysisResult.depth >= scope.min_depth,
+                AnalysisResult.depth >= self.scope.min_depth,
                 AnalysisResult.multipv_rank == 1,
-            )
-            .union(select(PositionOutcome.position_id))
-            .cte("analyzed_positions")
-        )
-        candidate_ids = (
-            select(GamePosition.position_id)
-            .join(Game, Game.id == GamePosition.game_id)
-            .where(*self.filters)
-            .distinct()
-            .subquery()
-        )
-        count_row = await self.session.execute(
+            ),
+            select(PositionOutcome.position_id),
+        ).subquery()
+        return (
             select(
-                func.count().label("candidate_count"),
-                func.count(analyzed_positions.c.position_id).label("analyzed_count"),
+                func.count(candidate_ids.c.position_id.distinct()).label("candidate_count"),
+                func.count(analyzed_positions.c.position_id.distinct()).label("analyzed_count"),
             )
             .select_from(candidate_ids)
-            .outerjoin(
-                analyzed_positions,
-                analyzed_positions.c.position_id == candidate_ids.c.position_id,
-            )
+            .outerjoin(analyzed_positions, analyzed_positions.c.position_id == candidate_ids.c.position_id)
         )
-        candidate_count, analyzed_count = count_row.one()
-        candidate_count = int(candidate_count or 0)
-        analyzed_count = int(analyzed_count or 0)
-        await cache.set_json(
-            cache_key,
-            [candidate_count, analyzed_count],
-            ttl_seconds=_COVERAGE_TTL_SECONDS,
+
+    async def coverage_counts(self, *, require_fresh: bool = False) -> tuple[int, int]:
+        """Reuse the last counts while a refresh follows expiry or an import."""
+        scope = self.scope
+        scope_key = (
+            f"{scope.username}:{scope.color}:{scope.time_class}:"
+            f"{scope.min_depth}:{scope.min_user_rating}"
         )
-        return candidate_count, analyzed_count
+
+        async def compute(db: AsyncSession) -> list[int]:
+            result = await db.execute(self.coverage_statement())
+            return list(result.one())
+
+        counts = await stale_while_revalidate(
+            self.session,
+            fresh_base=f"coverage:v3:{scope_key}",
+            last_key=f"coverage-last:v3:{scope_key}",
+            compute=compute,
+            fresh_ttl=_COVERAGE_TTL_SECONDS,
+            last_ttl=_COVERAGE_LAST_TTL_SECONDS,
+            require_fresh=require_fresh,
+        )
+        return counts[0], counts[1]
+
+    async def coverage(self, *, require_fresh: bool = False) -> dict[str, int]:
+        candidate_count, analyzed_count = await self.coverage_counts(require_fresh=require_fresh)
+        return {
+            "candidate_count": candidate_count,
+            "analyzed_count": analyzed_count,
+            "missing_count": max(0, candidate_count - analyzed_count),
+            "min_depth": self.scope.min_depth,
+            "review_depth": GAME_REVIEW_DEPTH,
+            "min_user_rating": self.scope.min_user_rating,
+        }
 
     async def read_page_pairs(
         self,
@@ -938,7 +956,9 @@ class _QueueReader:
 
         child_gp, parent_gp = self.child_gp, self.parent_gp
         child_position, parent_position = self.child_position, self.parent_position
-        phase = _board_phase(parent_position.fen, child_gp.ply, dialect=self.dialect).label("phase")
+        phase = _board_phase(
+            parent_position.fen, parent_position.non_pawn_material, child_gp.ply, dialect=self.dialect
+        ).label("phase")
         candidate_rank = func.row_number().over(
             partition_by=phase,
             order_by=(Game.played_at.desc(), Game.id.desc(), child_gp.ply.asc()),
@@ -951,10 +971,10 @@ class _QueueReader:
                 and_(Game.user_color == "black", child_gp.ply % 2 == 0),
             ),
             or_(
-                ~self.is_resolved(parent_position.id),
-                ~self.is_resolved(child_position.id),
-                self.is_deep_outlier(parent_position.id),
-                self.is_deep_outlier(child_position.id),
+                ~self.is_resolved(parent_gp.position_id),
+                ~self.is_resolved(child_gp.position_id),
+                self.is_deep_outlier(parent_gp.position_id),
+                self.is_deep_outlier(child_gp.position_id),
             ),
         ]
         if seen_pairs and _SEEN_PAIRS_IN_SQL:
@@ -1311,6 +1331,21 @@ def _pool_flight(
     return task
 
 
+@router.get("/coverage")
+async def game_coverage(
+    username: str = Query(...),
+    color: str = Query("both", pattern="^(white|black|both)$"),
+    time_class: str | None = None,
+    min_depth: Annotated[int, Query(ge=1, le=128)] = 18,
+    min_user_rating: Annotated[int | None, Query(ge=100, le=4000)] = None,
+    session: AsyncSession = Depends(get_db),
+) -> dict[str, int]:
+    if min_user_rating is None:
+        min_user_rating = await player_rating_floor(session, username)
+    scope = _QueueScope(username, color, time_class, min_depth, min_user_rating)
+    return await _QueueReader(session, scope).coverage()
+
+
 @router.get("/unanalyzed-fens")
 @router.post("/unanalyzed-fens")
 async def unanalyzed_fens(
@@ -1347,8 +1382,6 @@ async def unanalyzed_fens(
     dialect = reader.dialect
     cache = get_shared_cache()
 
-    candidate_count, analyzed_count = await reader.coverage_counts()
-
     # The walk reads the whole library to find sparse middlegame work, and the
     # crawler asks every batch, yet between batches the work barely changes:
     # only the positions just searched drop off. So the pool is built once and
@@ -1366,6 +1399,7 @@ async def unanalyzed_fens(
     # Captured before anything is read, so an import landing mid-request
     # cannot be hidden by the marker this request may store.
     empty_key = await cache.versioned_key(f"{pool_base}:empty")
+    coverage = await reader.coverage(require_fresh=True)
 
     def respond(
         fens: list[str],
@@ -1378,16 +1412,8 @@ async def unanalyzed_fens(
             # positions, so each is searched to the depth its partner already
             # carries rather than to one global default.
             "fen_depths": {fen: depth_targets.get(fen, min_depth) for fen in fens},
-            "candidate_count": candidate_count,
-            "analyzed_count": analyzed_count,
-            "missing_count": max(0, candidate_count - analyzed_count),
+            **coverage,
             "limit": limit,
-            "min_depth": min_depth,
-            # What a crawl should search to. A client that picks its own number
-            # fills the library at a depth this endpoint's coverage query does not
-            # count, and the work is silently redone.
-            "review_depth": GAME_REVIEW_DEPTH,
-            "min_user_rating": min_user_rating,
             "selection_strategy": "phase_balanced_recent_decision_pairs_then_recurrence",
             "selected_decision_pairs_by_phase": selected_pair_counts,
         }
@@ -1546,11 +1572,9 @@ async def unanalyzed_fens(
 
     # The coverage counts are the same predicate as `already_analyzed` over
     # the same games, so a scope they show fully resolved has no unanalysed
-    # position for either fallback to find, and proving that by reading cost
-    # ~1.1s a request on a finished library. A stale count can only err the
-    # safe way: uploads do not refresh it, so it undercounts what is resolved,
-    # and imports, which add positions, drop it.
-    recent_exhausted = analyzed_count >= candidate_count
+    # position for either fallback to find. Batch requests wait for fresh
+    # counts on a cache miss, so this shortcut sees imports.
+    recent_exhausted = coverage["missing_count"] == 0
     if len(fens) < limit and not recent_exhausted:
         recent_exhausted = await fill_from(
             select(Position.fen)

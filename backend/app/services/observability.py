@@ -35,11 +35,12 @@ MINUTE_BUCKETS = 60
 LAG_SAMPLES = 30
 
 # Request paths that prove a machine is running, never that a person is here.
-# The healthcheck fires every few seconds for the life of the container, and
-# the crawler holds the other two open for days on an empty desk.
+# The healthcheck fires for the life of the container, and the crawler can
+# poll for days on an empty desk.
 MACHINE_REQUEST_PREFIXES = (
     "/api/health",
     "/api/games/unanalyzed-fens",
+    "/api/games/coverage",
     "/api/games/trainer-multipv-fens",
     "/api/analysis/evaluations",
 )
