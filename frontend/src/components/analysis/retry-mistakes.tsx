@@ -133,10 +133,13 @@ export function RetryMistakes() {
     setTrainerArrows([])
     setAttempt({ status: 'asking', tries: 0 })
     bestUci.current = item.bestUci
-    before.current = search(item.fenBefore).then((result) => {
-      if (result?.best) bestUci.current = bestUci.current ?? result.best
-      return result
-    })
+    before.current = search(item.fenBefore)
+      .then((result) => {
+        if (result?.best) bestUci.current = bestUci.current ?? result.best
+        return result
+      })
+      // An engine failure here leaves the attempt to be judged without it.
+      .catch(() => null)
   }, [item, jumpToNode, setDrillSolving, setTrainerArrows])
 
   // Leaving the retry puts the board's hints back.
@@ -225,7 +228,17 @@ export function RetryMistakes() {
         finish('worse', san, tries + 1)
       }
     }
-    void judge()
+    judge().catch(() => {
+      // The engine failed while checking: say so and let the move be tried
+      // again, rather than sit on "checking" for good. It costs no try.
+      if (cancelled) return
+      setAttempt({ status: 'asking', tries, note: 'Could not check that move. Try it again.' })
+      clearResetTimer()
+      resetTimer.current = window.setTimeout(() => {
+        resetTimer.current = null
+        jumpToNode(item!.parentNodeId)
+      }, 900)
+    })
     return () => {
       cancelled = true
     }

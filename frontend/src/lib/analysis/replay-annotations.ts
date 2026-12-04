@@ -47,7 +47,7 @@ type MoveQualityLabel = Exclude<
   'Book' | 'Best' | 'Brilliant' | 'Missed Win' | null
 >
 
-function scoreToWhiteCp(score: UCIInfo['score'], fen: string) {
+export function scoreToWhiteCp(score: UCIInfo['score'], fen: string) {
   const normalized = scoreToWhitePerspective(score, fen)
 
   if (normalized.type === 'mate') {

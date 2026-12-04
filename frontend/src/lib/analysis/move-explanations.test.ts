@@ -50,6 +50,19 @@ describe('explanationRequests', () => {
     ])
   })
 
+  it('caps a winning score below the mate scale, as the review does', () => {
+    const request = (score: UCIInfo['score']) =>
+      explanationRequests({
+        moves: [blunder],
+        analysisByFen: { [AFTER_B6]: lines(['g1f3'], score) },
+        fenHistory: ['start', 'a', 'b', 'c', AFTER_B6, AFTER_QXF7],
+      })[0]
+    // +18.5 is a big advantage, not a forced mate (mates sit at 1800-1990).
+    expect(request({ type: 'cp', value: 1850 }).parent_eval_cp).toBe(1500)
+    expect(request({ type: 'cp', value: -9000 }).parent_eval_cp).toBe(-1500)
+    expect(request({ type: 'mate', value: 3 }).parent_eval_cp).toBe(1970)
+  })
+
   it('waits for the position before the move to be searched', () => {
     expect(
       explanationRequests({

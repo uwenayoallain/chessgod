@@ -68,6 +68,13 @@ type SparState = {
   settleReview: () => void
   /** A saved game put back on the board: reviewed as You / Stockfish, never re-saved. */
   reviewSaved: (userColor: SparColor, epoch: number, gameId: number) => void
+  /**
+   * The position the opponent could not find a move in (the engine failed or
+   * kept coming back empty), so the panel can say so instead of thinking
+   * forever. It only counts while the board is still on that position.
+   */
+  stalledFen: string | null
+  setStalled: (fen: string | null) => void
   start: (options: {
     userColor: SparColor
     elo: number
@@ -216,6 +223,8 @@ export const useSparStore = create<SparState>((set, get) => ({
   recordSaved: (gameId) => set({ savedGameId: gameId }),
   recordMistakes: (count) => set({ mistakesPosted: count }),
   settleReview: () => set({ reviewSettled: true }),
+  stalledFen: null,
+  setStalled: (fen) => set({ stalledFen: fen }),
   reviewSaved: (userColor, epoch, gameId) =>
     set((state) => ({
       ...stoppedClocks(state, Date.now()),
@@ -246,6 +255,7 @@ export const useSparStore = create<SparState>((set, get) => ({
       savedGameId: null,
       mistakesPosted: null,
       reviewSettled: false,
+      stalledFen: null,
       clocks: seconds == null ? null : { white: seconds * 1000, black: seconds * 1000 },
       clockSide: seconds == null ? null : sideToMove(fen),
       clockFen: fen,

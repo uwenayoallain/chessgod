@@ -268,11 +268,18 @@ export async function runReviewPool({
     let timer: ReturnType<typeof setTimeout> | undefined
     let grace: ReturnType<typeof setTimeout> | undefined
     let onAbort: (() => void) | undefined
-    const searching = engine.play(job.fen, {
-      depth: job.depth,
-      multiPV: job.multiPV ?? 1,
-      ...(movetime != null ? { movetime } : {}),
-    })
+    const searching = engine
+      .play(job.fen, {
+        depth: job.depth,
+        multiPV: job.multiPV ?? 1,
+        ...(movetime != null ? { movetime } : {}),
+      })
+      .catch(() => {
+        // The worker failed under this search: one engine going wrong is a
+        // position to search elsewhere, not the end of the whole review.
+        slot.healthy = false
+        return null
+      })
     const timedOut = new Promise<UCIInfo[] | null>((resolve) => {
       timer = setTimeout(() => {
         // Ask the engine to stop and keep what it reached; its `bestmove`

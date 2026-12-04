@@ -219,5 +219,3 @@ export type StudyCourseReviewResponse = {
   /** XP, level, streak and badges earned by this pass, when the server awards any. */
   reward?: TrainingReward
 }
-
-export type StudyCourseDeleteResponse = { deleted: boolean; id: number }

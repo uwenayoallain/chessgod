@@ -57,6 +57,7 @@ export function SparringPanel({
   const savedGameId = useSparStore((state) => state.savedGameId)
   const mistakesPosted = useSparStore((state) => state.mistakesPosted)
   const reviewSettled = useSparStore((state) => state.reviewSettled)
+  const stalledFen = useSparStore((state) => state.stalledFen)
   const openSavedGame = useOpenSparringGame(onBeforeNewGame)
   const { data: history } = useSparringHistory(username)
   const setOverride = useSparStore((state) => state.setOverride)
@@ -193,6 +194,7 @@ export function SparringPanel({
 
   const isLeaf = (nodes[currentNodeId]?.children.length ?? 0) === 0
   const yourTurn = sideToMove(currentFen) === userColor
+  const stalled = isLeaf && !yourTurn && stalledFen === currentFen
 
   if (status === 'playing') {
     return (
@@ -203,7 +205,9 @@ export function SparringPanel({
               ? 'Looking back through the game'
               : yourTurn
                 ? 'Your move'
-                : 'Stockfish is thinking…'}
+                : stalled
+                  ? 'Stockfish could not move'
+                  : 'Stockfish is thinking…'}
           </strong>
           <span className="muted">
             You have {userColor === 'white' ? 'White' : 'Black'} · opponent around{' '}
@@ -215,6 +219,11 @@ export function SparringPanel({
         {!isLeaf ? (
           <p className="sparring__note muted">
             Step to the last move to carry on, or play a move here to branch the game.
+          </p>
+        ) : null}
+        {stalled ? (
+          <p className="sparring__note muted">
+            The engine stopped answering. Take back your move to try again.
           </p>
         ) : null}
         <div className="sparring__actions">

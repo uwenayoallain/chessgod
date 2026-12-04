@@ -64,6 +64,20 @@ describe('collectSparringMistakes', () => {
     ])
   })
 
+  it('caps a winning score below the mate scale, as the review does', () => {
+    const evalFor = (score: UCIInfo['score']) =>
+      collectSparringMistakes({
+        annotations,
+        analysisByFen: { ...analysisByFen, [AFTER_E5]: top(['d2d4', 'e5d4'], score) },
+        fenHistory,
+        userColor: 'white',
+      })[0].parent_eval_cp
+    // +18.5 is a big advantage, not a forced mate (mates sit at 1800-1990).
+    expect(evalFor({ type: 'cp', value: 1850 })).toBe(1500)
+    expect(evalFor({ type: 'cp', value: -2400 })).toBe(-1500)
+    expect(evalFor({ type: 'mate', value: 2 })).toBe(1980)
+  })
+
   it('never drills the engine’s moves, or a move the review has no deep line for', () => {
     expect(
       collectSparringMistakes({ annotations, analysisByFen, fenHistory, userColor: 'black' }),

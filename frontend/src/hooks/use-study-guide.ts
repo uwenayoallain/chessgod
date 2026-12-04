@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 
 import { api } from '@/lib/api'
 import type {
-  StudyCourseDeleteResponse,
   StudyCourseDetail,
   StudyCourseImportRequest,
   StudyCourseReviewRequest,
@@ -98,23 +97,6 @@ export function useImportStudyCourse(username: string | null) {
     },
     onSuccess: (course) => {
       queryClient.setQueryData(studyCourseQueryKey(username, course.id), course)
-      invalidateStudyCourses(queryClient, username)
-    },
-  })
-}
-
-export function useDeleteStudyCourse(username: string | null) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async (courseId: number) => {
-      const { data } = await api.delete<StudyCourseDeleteResponse>(
-        `/api/study/courses/${courseId}`,
-        { params: { username } },
-      )
-      return data
-    },
-    onSuccess: (result) => {
-      queryClient.removeQueries({ queryKey: studyCourseQueryKey(username, result.id) })
       invalidateStudyCourses(queryClient, username)
     },
   })

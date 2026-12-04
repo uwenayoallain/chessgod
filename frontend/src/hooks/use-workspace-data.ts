@@ -49,12 +49,6 @@ export type OpeningGroupsResponse = {
   per_page: number
 }
 
-export type OpeningPreview = {
-  eco: string | null
-  opening_name: string
-  representative_game: WorkspaceGame
-}
-
 export type TrainingMove = {
   ply: number
   fen: string
@@ -168,47 +162,6 @@ export function useOpeningGroups(
   }
 }
 
-export function useOpeningPreview(
-  username: string | null,
-  openingName: string | null,
-  eco: string | null,
-  color: 'white' | 'black' | 'both',
-  timeClass: string | null,
-  enabled = true,
-) {
-  const query = useQuery({
-    enabled: enabled && Boolean(username && openingName),
-    queryKey: ['opening-preview', username, openingName, eco, color, timeClass],
-    queryFn: async ({ signal }) => {
-      const response = await api.get<OpeningPreview>('/api/games/opening-preview', {
-        signal,
-        params: {
-          username,
-          opening_name: openingName,
-          eco: eco ?? undefined,
-          color,
-          time_class: timeClass ?? undefined,
-        },
-      })
-      return response.data
-    },
-    placeholderData: keepPreviousData,
-    staleTime: 5 * 60 * 1000,
-  })
-
-  const hasData = query.data != null
-
-  return {
-    data: query.data ?? null,
-    isLoading: query.isLoading && !hasData,
-    isRefreshing: query.isFetching && hasData,
-    isPlaceholderData: query.isPlaceholderData,
-    error: query.error
-      ? getApiErrorMessage(query.error, 'Could not load the opening preview.')
-      : null,
-  }
-}
-
 export function useTrainingLine(
   username: string | null,
   openingName: string | null,
@@ -248,9 +201,4 @@ export function useTrainingLine(
       ? getApiErrorMessage(query.error, 'Could not load the training line.')
       : null,
   }
-}
-
-export async function fetchWorkspaceGame(gameId: number, signal?: AbortSignal) {
-  const response = await api.get<WorkspaceGame>(`/api/games/${gameId}`, { signal })
-  return response.data
 }

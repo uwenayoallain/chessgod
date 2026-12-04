@@ -249,8 +249,12 @@ export function useSparringController() {
         const uci = lines ? chooseSparMove(lines, search.temperature) : null
         if (uci && (await play(uci, thinkUntil))) return
       }
+      if (stillOurTurn()) useSparStore.getState().setStalled(currentFen)
     }
-    void reply()
+    void reply().catch(() => {
+      // The engine failed under the search: say so rather than think forever.
+      if (stillOurTurn()) useSparStore.getState().setStalled(currentFen)
+    })
 
     return () => {
       cancelled = true

@@ -405,21 +405,15 @@ function playMove(san: string) {
   )
 }
 
-/**
- * Room for the trainers' real timers (the opponent's reply, a wrong move taken
- * back) when the machine is busy: the default second is under three of them.
- */
-const TIMERS = { timeout: 4000 }
-
 /** Waits until the board stands on `fen`: a reply played, or a wrong move taken back. */
 function boardOn(fen: string) {
-  return waitFor(() => expect(useAppStore.getState().currentFen.startsWith(fen)).toBe(true), TIMERS)
+  return waitFor(() => expect(useAppStore.getState().currentFen.startsWith(fen)).toBe(true))
 }
 
 /** Plays the whole test line: 1.e4, Black's reply, 2.Nf3. */
 async function playLineThrough() {
   // Wait until the trainer has entered 'waiting' on move 1 so the move is not ignored.
-  await screen.findByText(/Your move, from memory\.|Play /, undefined, TIMERS)
+  await screen.findByText(/Your move, from memory\.|Play /)
   playMove('e4')
   await boardOn(AFTER_E5)
   playMove('Nf3')
@@ -535,7 +529,19 @@ const reviewResponse = {
   reward: { xp_gained: 12 },
 }
 
+/**
+ * The trainers' own timers (the opponent's reply, a wrong move taken back) run
+ * on a fake clock, so a test waits on them in fake time rather than real time.
+ * Testing Library advances a fake clock inside `waitFor` / `findBy*` only when
+ * it sees Jest's, so the one call it makes is pointed at Vitest's.
+ */
+function useFakeClock() {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  vi.stubGlobal('jest', { advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms) })
+}
+
 beforeEach(() => {
+  useFakeClock()
   serve(mockGuide)
   post.mockImplementation((url: string) =>
     Promise.resolve({
@@ -839,7 +845,6 @@ describe('StudyGuide', () => {
     expect(markedSquares()).toEqual([])
     fireEvent.click(marks)
 
-    vi.useFakeTimers({ shouldAdvanceTime: true })
     act(() => useAppStore.getState().pushPosition(`${AFTER_E4} 0 1`, 'e4', 'e2e4'))
     await act(async () => {
       vi.advanceTimersByTime(500)

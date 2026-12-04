@@ -207,3 +207,22 @@ it('finishes a search early with what it reached, where stop gives up on it', as
   worker.emit({ type: 'line', line: 'bestmove e2e4', searchId: id })
   expect((await lines)?.map((line) => [line.depth, line.pv[0]])).toEqual([[19, 'e2e4']])
 })
+
+it('rejects a play search when the worker itself fails', async () => {
+  vi.stubGlobal('Worker', FakeWorker)
+  const onError = vi.fn()
+  const engine = new StockfishEngine({
+    onInfo: vi.fn(),
+    onBestMove: vi.fn(),
+    onReady: vi.fn(),
+    onStatus: vi.fn(),
+    onError,
+  })
+  const playing = engine.play('position', { depth: 2, multiPV: 2 })
+  const worker = FakeWorker.instance as FakeWorker & {
+    onerror: (event: { message: string; preventDefault: () => void }) => void
+  }
+  worker.onerror({ message: 'crashed', preventDefault: () => {} })
+  await expect(playing).rejects.toThrow('crashed')
+  expect(onError).toHaveBeenCalledWith('crashed')
+})

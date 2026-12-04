@@ -1,4 +1,4 @@
-import type { ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
+import { scoreToWhiteCp, type ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
 import { scoreToWhitePerspective } from '@/lib/stockfish/eval'
 import type { UCIInfo } from '@/lib/stockfish/uci'
 
@@ -54,10 +54,9 @@ export function explanationRequests({
       best_move_uci: parent.pv[0],
       best_pv_uci: parent.pv.join(' '),
       reply_pv_uci: child ? child.pv.join(' ') : null,
-      parent_eval_cp:
-        white.type === 'mate'
-          ? Math.sign(white.value) * (2000 - Math.min(20, Math.abs(white.value)) * 10)
-          : Math.max(-2000, Math.min(2000, white.value)),
+      // Folded the way the review grades: scores capped at DECISIVE_CP, so
+      // only a mate reads as one.
+      parent_eval_cp: scoreToWhiteCp(parent.score, parentFen),
       best_eval_mate: white.type === 'mate' ? white.value : null,
       eval_drop_cp: Math.min(4000, Math.max(0, Math.round(move.cpLoss))),
     })

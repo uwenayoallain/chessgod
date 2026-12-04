@@ -17,7 +17,31 @@ type AnalyzeOptions = {
   movetime?: number
 }
 
-export type PlayOptions = { depth: number; multiPV: number; movetime?: number }
+export type PlayOptions = {
+  depth: number
+  multiPV: number
+  movetime?: number
+  /**
+   * The longest a play search may run before it is stopped and settles with
+   * what it reached. A worker that has died answers nothing, and a search that
+   * never settles holds everything that waits on it (the opponent's move, the
+   * analysis queue) forever.
+   */
+  timeoutMs?: number
+}
+
+/** The default limit on one play search, beyond any `movetime` it was given. */
+export const PLAY_TIMEOUT_MS = 120_000
+/** How long a stopped play search has to answer before it is given up on. */
+export const PLAY_STOP_GRACE_MS = 2_000
+
+/** A play search ended by the worker failing, not by finding no move. */
+export class EngineFailure extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'EngineFailure'
+  }
+}
 
 /**
  * The lines of the last depth the search reached, in rank order.
@@ -55,6 +79,8 @@ export class StockfishEngine {
     searchId: number
     lines: Map<number, UCIInfo>
     resolve: (lines: UCIInfo[] | null) => void
+    reject: (error: Error) => void
+    timers: ReturnType<typeof setTimeout>[]
   } | null = null
 
   constructor(callbacks: EngineCallbacks) {
@@ -72,7 +98,9 @@ export class StockfishEngine {
     }
     this.worker.onerror = (event) => {
       event.preventDefault()
-      this.callbacks.onError(event.message || 'Analysis worker error.')
+      const message = event.message || 'Analysis worker error.'
+      this.failPlay(message)
+      this.callbacks.onError(message)
     }
 
     return this.worker
@@ -84,6 +112,9 @@ export class StockfishEngine {
 
   private handleWorkerEvent(event: EngineWorkerEvent) {
     if (event.type === 'error') {
+      // A play search waiting on the worker would never hear back: settle it
+      // as failed, so whoever is waiting (and the queue behind it) moves on.
+      this.failPlay(event.message)
       this.callbacks.onError(event.message)
       return
     }
@@ -103,8 +134,7 @@ export class StockfishEngine {
         return
       }
       if (event.line.startsWith('bestmove')) {
-        const { lines, resolve } = this.pendingPlay
-        this.pendingPlay = null
+        const { lines, resolve } = this.takePlay()!
         resolve(parseBestMove(event.line) ? deepestLines(lines.values()) : null)
       }
       return
@@ -187,15 +217,34 @@ export class StockfishEngine {
    * Resolves with the lines of the deepest depth reached, one per candidate,
    * or null when there is no move or the search was superseded (a stop, or a
    * newer search on the shared worker). Choosing among them is the caller's
-   * business.
+   * business. Rejects with `EngineFailure` when the worker reports an error.
+   *
+   * A search still running after `timeoutMs` (plus its `movetime`) is told to
+   * stop and settles on what it reached; one that does not answer the stop
+   * either settles with null.
    */
-  play(fen: string, { depth, multiPV, movetime }: PlayOptions) {
+  play(fen: string, { depth, multiPV, movetime, timeoutMs = PLAY_TIMEOUT_MS }: PlayOptions) {
     this.cancelPlay()
     this.activeSearchId = null
     this.lastAnalyzeKey = null
     const searchId = ++this.nextSearchId
-    return new Promise<UCIInfo[] | null>((resolve) => {
-      this.pendingPlay = { searchId, lines: new Map(), resolve }
+    return new Promise<UCIInfo[] | null>((resolve, reject) => {
+      const timers: ReturnType<typeof setTimeout>[] = []
+      this.pendingPlay = { searchId, lines: new Map(), resolve, reject, timers }
+      timers.push(
+        setTimeout(
+          () => {
+            if (this.pendingPlay?.searchId !== searchId) return
+            this.worker?.postMessage({ type: 'stop' } satisfies EngineWorkerCommand)
+            timers.push(
+              setTimeout(() => {
+                if (this.pendingPlay?.searchId === searchId) this.cancelPlay()
+              }, PLAY_STOP_GRACE_MS),
+            )
+          },
+          timeoutMs + (movetime ?? 0),
+        ),
+      )
       this.post({
         type: 'analyze',
         searchId,
@@ -219,11 +268,21 @@ export class StockfishEngine {
     return true
   }
 
-  private cancelPlay() {
-    if (!this.pendingPlay) return
-    const { resolve } = this.pendingPlay
+  /** Take the pending play search out of the engine, clearing its timers. */
+  private takePlay() {
+    const pending = this.pendingPlay
+    if (!pending) return null
     this.pendingPlay = null
-    resolve(null)
+    pending.timers.forEach(clearTimeout)
+    return pending
+  }
+
+  private cancelPlay() {
+    this.takePlay()?.resolve(null)
+  }
+
+  private failPlay(message: string) {
+    this.takePlay()?.reject(new EngineFailure(message))
   }
 
   stop() {

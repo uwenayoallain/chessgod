@@ -1,4 +1,4 @@
-import type { ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
+import { scoreToWhiteCp, type ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
 import { sideToMove, type SparColor } from '@/lib/sparring/sparring'
 import { scoreToWhitePerspective } from '@/lib/stockfish/eval'
 import type { UCIInfo } from '@/lib/stockfish/uci'
@@ -63,12 +63,9 @@ export function collectSparringMistakes({
       best_pv_uci: parent.pv.join(' '),
       reply_pv_uci: child?.pv.join(' ') || null,
       previous_move_uci: index > 0 ? annotations[index - 1].uci || null : null,
-      parent_eval_cp:
-        white.type === 'mate'
-          ? white.value > 0
-            ? 2000 - Math.min(20, white.value) * 10
-            : -2000 + Math.min(20, -white.value) * 10
-          : Math.max(-2000, Math.min(2000, white.value)),
+      // Folded the way the review grades: scores capped at DECISIVE_CP, so
+      // only a mate reads as one.
+      parent_eval_cp: scoreToWhiteCp(parent.score, parentFen),
       parent_eval_mate: white.type === 'mate' ? white.value : null,
       eval_drop_cp: Math.min(4000, Math.round(annotation.cpLoss)),
       depth: parent.depth,
