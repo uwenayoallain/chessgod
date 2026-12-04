@@ -21,7 +21,7 @@ from app.services.swr import stale_while_revalidate
 router = APIRouter()
 
 _STUDY_FRESH_SECONDS = 900.0
-_STUDY_LAST_SECONDS = 86_400.0
+_STUDY_LAST_SECONDS = 7 * 86_400.0  # a week: a return after a quiet day is served at once, then rebuilt
 
 
 @router.get("/guide")

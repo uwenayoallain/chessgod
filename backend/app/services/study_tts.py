@@ -60,9 +60,10 @@ ALLOWED_VOICES: Final = frozenset(VOICE_CHOICES)
 DEFAULT_RATE: Final = "-4%"
 MAX_TEXT_CHARS: Final = 1200
 # Upstream needs a few seconds before the first audio and then streams at about
-# 0.75x real time, so the allowance grows with the text: 588 characters took 33.5s.
+# about real time, so the allowance grows with the text: 588 characters took 33.5s,
+# and 1,327 took 137s in December 2026 (0.06s a character timed every long script out).
 SYNTHESIS_TIMEOUT_SECONDS: Final = 20.0
-SYNTHESIS_SECONDS_PER_CHAR: Final = 0.06
+SYNTHESIS_SECONDS_PER_CHAR: Final = 0.12
 MEMORY_MAX_CLIPS: Final = 256
 MEMORY_MAX_BYTES: Final = 15 * 1024 * 1024
 UNAVAILABLE_DETAIL: Final = "Speech synthesis is temporarily unavailable."
