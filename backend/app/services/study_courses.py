@@ -697,7 +697,7 @@ BUILTIN_COURSE_PRESETS = {
   5. exd5 Nxd5 {Recapture with the knight. It stands in the center and both your bishops are free. [%cal Gf6d5] [%csl Gd5]}
   6. Be2 Bb4 {Pin the c3 knight, the piece that challenges your knight on d5. [%cal Gf8b4,Gb4e1] [%csl Rc3]}
   7. Bd2 Nxc3 {Trade knights. Whichever way White takes back, the c-pawns end up doubled. [%cal Gd5c3] [%csl Rc3]}
-  8. Bxc3 Bxc3+ {Take back at once. Your own bishop was attacked, and now White's pawns are doubled. [%cal Gb4c3] [%csl Rc3]}
+  8. Bxc3 Bxc3+ {Take back at once. Your own bishop was attacked, and after bxc3 White's pawns are doubled. [%cal Gb4c3] [%csl Rc3]}
   9. bxc3 O-O {Castle. The doubled c-pawns are a long-term target, and your position is easy to play. [%cal Ge8g8] [%csl Gg8,Rc3]}
   10. O-O Qd6 {Develop the queen. It guards e5 and frees d8 for a rook, which will press on d3. [%cal Gd8d6,Gd6e5,Gf8d8] [%csl Ge5,Rd3]})
  4... exd4 {Take. The knight that recaptures can be traded off, which loosens White's center. [%cal Ge5d4] [%csl Rd4]}
@@ -1520,7 +1520,7 @@ BUILTIN_COURSE_PRESETS = {
   3... Ng4 4. d4 {Build the center. The knight on g4 is offside. [%cal Gd2d4,Gd4e5] [%csl Ge5]}
   4... d6 5. h3 {Hit the knight. If Black takes on e5 instead, hxg4 wins a piece. [%cal Gh2h3,Gh3g4] [%csl Rg4]}
   5... Nh6 6. Bb5 {Pin the c6 knight and threaten to double Black's pawns. [%cal Gf1b5,Gb5c6] [%csl Rc6]}
-  6... a6 7. Bxc6+ {Take. Black's queenside pawns are doubled. [%cal Gb5c6] [%csl Rc6]}
+  6... a6 7. Bxc6+ {Take. After the recapture Black's queenside pawns are doubled. [%cal Gb5c6] [%csl Rc6]}
   7... bxc6 8. O-O {Castle. You have more space, and the h6 knight is far from the action. [%cal Ge1g1] [%csl Rh6]})
  3. d4 {Take the full center. [%cal Gd2d4] [%csl Gd4,Ge4]}
  3... Nf6 4. Nc3 {Defend e4. [%cal Gb1c3,Gc3e4,Rf6e4] [%csl Ge4]}

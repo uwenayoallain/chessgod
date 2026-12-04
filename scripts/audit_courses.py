@@ -450,7 +450,10 @@ def main() -> int:
         for pb in PLAYBOOKS:
             if not pb.tabiya_fen or pb.category != "opening" or pb.color not in ("white", "black"):
                 continue
-            info = evals.get(chess.Board(pb.tabiya_fen).fen())
+            try:
+                info = evals.get(chess.Board(pb.tabiya_fen).fen())
+            except ValueError:
+                continue  # Reported as invalid_fen by check_playbooks.
             cp = eval_to_mover_cp(info, pb.color == "white")
             if cp is not None and cp < OPENING_TABIYA_FLOOR_CP:
                 pb_issues.append({

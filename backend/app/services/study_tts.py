@@ -66,6 +66,16 @@ SYNTHESIS_TIMEOUT_SECONDS: Final = 20.0
 SYNTHESIS_SECONDS_PER_CHAR: Final = 0.12
 MEMORY_MAX_CLIPS: Final = 256
 MEMORY_MAX_BYTES: Final = 15 * 1024 * 1024
+# The site is public and the endpoint takes any text, so upstream calls are
+# bounded: a few at once, a short queue behind them, and 429 past that, which
+# keeps a stranger's script from turning the laptop into a free TTS relay.
+UPSTREAM_CONCURRENCY: Final = 3
+UPSTREAM_MAX_WAITING: Final = 12
+BUSY_DETAIL: Final = "The voice is busy. Try again in a moment."
+# Every unique text is stored for good, so the directory is capped; the least
+# recently used clips go first (a built-in line is simply made again).
+DISK_MAX_BYTES: Final = int(os.getenv("TTS_CACHE_MAX_BYTES", str(2 * 1024**3)))
+DISK_PRUNE_EVERY: Final = 25
 UNAVAILABLE_DETAIL: Final = "Speech synthesis is temporarily unavailable."
 # Bumped whenever the stored clip format changes, so old files are never misread.
 CACHE_FORMAT: Final = "clip-v2"
@@ -251,6 +261,12 @@ _ORDINALS: Final = {
 }
 _CASTLING_WORDS: Final = frozenset({"castles", "castle", "castling", "castled"})
 _CENTER_WORDS: Final = frozenset({"center", "centre", "central"})
+# Words that may stand between a subject and "castle" ("Black can't castle").
+_CASTLE_HELPERS: Final = frozenset({
+    "can", "can't", "cannot", "could", "should", "will", "won't", "would", "may", "might",
+    "must", "to", "not", "also", "then", "still", "just", "wants", "needs", "tries", "never",
+    "already", "soon", "often", "usually", "and",
+})
 # Whose rank or king a phrase means. "self" is the side the narration speaks to.
 _POSSESSIVE_OWNERS: Final = {
     "white's": "white", "whites": "white", "black's": "black", "blacks": "black",
@@ -484,12 +500,16 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
             # Checked in order of how plainly they say it: an owner right before the
             # rank, a square on one of the two ranks nearby, an owner earlier in the
             # sentence ("Black's rook on the second rank"), then the narration's side.
-            owner = owner_before(i, _POSSESSIVE_OWNERS, reach=2)
+            # (An owner anywhere earlier in the sentence now outranks the squares.)
+            # A square on the mirror rank counts only for a Black narration, where
+            # "the seventh rank" is the second: for White, the rook on d2 heading
+            # for the seventh rank would otherwise light rank 2.
+            owner = owner_before(i, _POSSESSIVE_OWNERS, reach=6)
             found = None
-            if owner is None and ordinal != 9 - ordinal:
-                found = rank_from_squares(i, (ordinal, 9 - ordinal))
-            if owner is None and found is None:
-                owner = owner_before(i, _POSSESSIVE_OWNERS, reach=6) or side
+            if owner is None:
+                candidates = (ordinal, 9 - ordinal) if side == "black" else (ordinal,)
+                found = rank_from_squares(i, candidates)
+                owner = side
             if found is not None:
                 rank = found
             else:
@@ -519,7 +539,22 @@ def extract_speech_cues(words: Iterable[WordTiming | dict], side: Side | None = 
         if word in _CASTLING_WORDS and norm(i + 1) in {"kingside", "queenside", "short", "long"}:
             kingside = norm(i + 1) in {"kingside", "short"}
             # "Black castles kingside" is Black's king whichever side the course is for.
-            castler = owner_before(i, _SUBJECT_OWNERS) or side
+            # A bare "castle" is the student's own move ("If Black takes, castle
+            # kingside": Edge drops the comma, so "black" sits right behind it) unless
+            # its subject is next to it, with only helpers between ("Black can castle").
+            if word == "castle":
+                castler = None
+                for back in range(i - 1, max(-1, i - 4), -1):
+                    if back in ends:
+                        break
+                    if (name := _SUBJECT_OWNERS.get(norm(back))) is not None:
+                        castler = _owner(name, side)
+                        break
+                    if norm(back) not in _CASTLE_HELPERS:
+                        break
+                castler = castler or side
+            else:
+                castler = owner_before(i, _SUBJECT_OWNERS) or side
             back = "8" if castler == "black" else "1"
             files = ("g", "f") if kingside else ("c", "d")
             squares = [f"{file}{back}" for file in files]
@@ -628,15 +663,55 @@ class SpeechCache:
         if not audio or meta.get("format") != CACHE_FORMAT:
             return None
         try:
+            os.utime(audio_path)  # Marks the clip used, for prune_disk.
+        except OSError:
+            pass
+        try:
             words = tuple(_as_timing(word) for word in meta.get("words", []))
         except (KeyError, TypeError, ValueError):
             return None
         return SpeechClip(audio=audio, words=words)
 
+    def prune_disk(self, max_bytes: int = DISK_MAX_BYTES) -> int:
+        """Delete the least recently used clips until the directory fits; returns files removed."""
+        if self.directory is None or not self.directory.is_dir():
+            return 0
+        clips: dict[str, list[tuple[Path, os.stat_result]]] = {}
+        total = 0
+        for path in self.directory.iterdir():
+            if path.suffix not in (".mp3", ".json"):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            clips.setdefault(path.stem, []).append((path, stat))
+            total += stat.st_size
+        if total <= max_bytes:
+            return 0
+        # A clip's age is its newest use: reads refresh the audio file's mtime.
+        oldest_first = sorted(clips.values(), key=lambda files: max(st.st_mtime for _, st in files))
+        removed = 0
+        for files in oldest_first:
+            if total <= max_bytes:
+                break
+            for path, stat in files:
+                try:
+                    path.unlink()
+                    total -= stat.st_size
+                    removed += 1
+                except OSError:
+                    pass
+        logger.info("Pruned %d speech cache files to fit %d bytes", removed, max_bytes)
+        return removed
+
     def _write_disk(self, key: str, clip: SpeechClip, meta: dict) -> None:
         paths = self._paths(key)
         if paths is None:
             return
+        self._writes = getattr(self, "_writes", 0) + 1
+        if self._writes % DISK_PRUNE_EVERY == 0:
+            self.prune_disk()
         audio_path, words_path = paths
         payload = json.dumps(
             {**meta, "format": CACHE_FORMAT, "words": [word.as_dict() for word in clip.words]},
@@ -694,7 +769,27 @@ def synthesis_timeout(spoken_text: str) -> float:
     return SYNTHESIS_TIMEOUT_SECONDS + SYNTHESIS_SECONDS_PER_CHAR * len(spoken_text)
 
 
+_upstream = asyncio.Semaphore(UPSTREAM_CONCURRENCY)
+_upstream_waiting = 0
+
+
 async def _stream_edge_tts(spoken_text: str, voice: str, rate: str = DEFAULT_RATE) -> SpeechClip:
+    global _upstream_waiting
+    if _upstream_waiting >= UPSTREAM_MAX_WAITING:
+        raise HTTPException(status_code=429, detail=BUSY_DETAIL)
+    _upstream_waiting += 1
+    waiting = True
+    try:
+        async with _upstream:
+            _upstream_waiting -= 1
+            waiting = False
+            return await _stream_edge_tts_now(spoken_text, voice, rate)
+    finally:
+        if waiting:  # Cancelled while queued.
+            _upstream_waiting -= 1
+
+
+async def _stream_edge_tts_now(spoken_text: str, voice: str, rate: str) -> SpeechClip:
     chunks: list[bytes] = []
     words: list[WordTiming] = []
     try:

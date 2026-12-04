@@ -11,7 +11,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-chessgod}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chessgod}
     ports:
-      - "${POSTGRES_PORT:-15432}:5432"
+      # Loopback only: published ports skip the firewall, and this one is the
+      # database superuser with the default password.
+      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     # JIT compiled the large repertoire query for 3.2s against 1.3-1.7s to run
@@ -63,7 +65,7 @@ services:
       # and a page opened on one was refused by the API listed under the other.
       CORS_ORIGINS: ${CORS_ORIGINS:-["https://chess.uwe.rw","http://localhost:15173","http://127.0.0.1:15173"]}
       OBSERVABILITY_RETENTION_DAYS: ${OBSERVABILITY_RETENTION_DAYS:-14}
-      OBSERVABILITY_ADMIN_PASSPHRASE_SHA256: ${OBSERVABILITY_ADMIN_PASSPHRASE_SHA256:-3f665a20748df42949e495a1b363194e5c5ab24b12080232a8ec3263fcb2145e}
+      OBSERVABILITY_ADMIN_PASSPHRASE_SHA256: ${OBSERVABILITY_ADMIN_PASSPHRASE_SHA256:-}
       # The Opening Explorer requires OAuth (`security: OAuth2` on the masters
       # endpoint in lichess-api.yaml), so without a token every sync returns 401
       # and backs off for LICHESS_SYNC_COOLDOWN_AUTH_MINUTES. There was no way to
@@ -97,7 +99,8 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "${BACKEND_PORT:-18000}:8000"
+      # Loopback only: the public site reaches the API through the frontend proxy.
+      - "127.0.0.1:${BACKEND_PORT:-18000}:8000"
     volumes:
       - ./backend:/app
       - tts_cache:/var/cache/chessgod-tts

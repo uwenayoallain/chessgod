@@ -51,6 +51,11 @@ def test_a_script_must_keep_the_squares_the_board_lights():
         ("3. e4.", "white", "Push the pawn to e4."),
         ("20. Qh7#.", "white", "Queen to h7, and that's checkmate."),
         ("40. b8=Q+.", "white", "Push the pawn to b8, and it becomes a queen, with check."),
+        # Only the notation says which piece, so the voice says it too.
+        ("7. Nbd2.", "white", "The b-knight to d2."),
+        ("7. Nbd2.", "black", "White plays the b-knight to d2."),
+        ("9. Nfxd4.", "white", "Take on d4 with the f-knight."),
+        ("12... R1e2.", "black", "The rook on rank 1 to e2."),
     ],
 )
 def test_moves_are_said_as_a_coach_says_them(text, side, spoken):

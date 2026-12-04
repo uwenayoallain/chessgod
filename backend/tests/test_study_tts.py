@@ -507,6 +507,7 @@ async def test_upstream_failure_is_503_and_not_cached(fake_tts, monkeypatch, fai
     else:
         fake_tts.gate = asyncio.Event()  # never set
         monkeypatch.setattr(study_tts, "SYNTHESIS_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(study_tts, "SYNTHESIS_SECONDS_PER_CHAR", 0.0)
     with pytest.raises(HTTPException) as caught:
         await synthesize_speech("Nf3")
     assert caught.value.status_code == 503
@@ -520,6 +521,45 @@ async def test_upstream_failure_is_503_and_not_cached(fake_tts, monkeypatch, fai
     fake_tts.chunks = [{"type": "audio", "data": b"ok"}]
     monkeypatch.setattr(study_tts, "SYNTHESIS_TIMEOUT_SECONDS", 15.0)
     assert await synthesize_speech("Nf3") == b"ok"
+
+
+@pytest.mark.asyncio
+async def test_a_full_upstream_queue_is_refused_with_429(fake_tts, monkeypatch):
+    monkeypatch.setattr(study_tts, "_upstream_waiting", study_tts.UPSTREAM_MAX_WAITING)
+    with pytest.raises(HTTPException) as caught:
+        await synthesize_speech("Nf3")
+    assert caught.value.status_code == 429
+    assert study_tts._cache._inflight == {}
+
+
+@pytest.mark.asyncio
+async def test_upstream_calls_are_bounded_and_the_queue_count_survives_cancellation(fake_tts, monkeypatch):
+    monkeypatch.setattr(study_tts, "_upstream", asyncio.Semaphore(1))
+    fake_tts.gate = asyncio.Event()
+    first = asyncio.create_task(study_tts._stream_edge_tts("one", study_tts.DEFAULT_VOICE))
+    await asyncio.sleep(0.01)
+    second = asyncio.create_task(study_tts._stream_edge_tts("two", study_tts.DEFAULT_VOICE))
+    await asyncio.sleep(0.01)
+    assert study_tts._upstream_waiting == 1
+    second.cancel()
+    await asyncio.gather(second, return_exceptions=True)
+    assert study_tts._upstream_waiting == 0
+    fake_tts.gate.set()
+    await first
+
+
+def test_prune_disk_drops_the_least_recently_used_clips(tmp_path):
+    import os
+
+    cache = study_tts.SpeechCache(tmp_path)
+    for age, key in enumerate(["old", "mid", "new"]):
+        for suffix in (".mp3", ".json"):
+            path = tmp_path / f"{key}{suffix}"
+            path.write_bytes(b"x" * 50)
+            os.utime(path, (1000 + age, 1000 + age))
+    assert cache.prune_disk(max_bytes=10_000) == 0
+    assert cache.prune_disk(max_bytes=200) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mid.json", "mid.mp3", "new.json", "new.mp3"]
 
 
 @pytest_asyncio.fixture
@@ -679,3 +719,40 @@ async def test_prewarm_stops_when_asked(fake_tts):
     assert stats["synthesized"] == 0
     assert stats["stopped"] is True
     assert fake_tts.calls == []
+
+
+def _spoken(text: str) -> list[dict]:
+    words, at = [], 0
+    for word in text.split():
+        words.append({"text": word, "start_ms": at, "end_ms": at + 200})
+        at += 250
+    return words
+
+
+@pytest.mark.parametrize(
+    ("text", "side", "squares"),
+    [
+        # A square on the mirror rank says nothing to a White narration.
+        ("Your rook on d2 heads for the seventh rank.", "white", "a7"),
+        # For Black it does: c2 is on Black's seventh rank.
+        ("Your rook lands on c2 the seventh rank", "black", "a2"),
+        ("The king on b7 walks along the seventh rank", "black", "a7"),
+    ],
+)
+def test_an_ordinal_rank_prefers_the_sentence_owner_over_a_mirror_square(text, side, squares):
+    ranks = [cue["squares"] for cue in extract_speech_cues(_spoken(text), side) if len(cue["squares"]) == 8]
+    assert ranks and ranks[0][0] == squares
+
+
+@pytest.mark.parametrize(
+    ("text", "side", "king"),
+    [
+        ("If Black takes castle kingside.", "white", "g1"),
+        ("Once White plays d4 castle long.", "black", "c8"),
+        ("Black can castle kingside.", "white", "g8"),
+        ("If you castle long", "black", "c8"),
+    ],
+)
+def test_a_bare_castle_is_the_students_unless_its_subject_is_beside_it(text, side, king):
+    cues = [cue["squares"] for cue in extract_speech_cues(_spoken(text), side) if len(cue["squares"]) == 2]
+    assert cues and cues[-1][0] == king

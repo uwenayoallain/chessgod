@@ -73,8 +73,7 @@ That starts PostgreSQL on host port `15432`, the FastAPI backend on `http://loca
 - The app now records backend request metrics and frontend telemetry events (errors, failed API requests, long tasks) with request-id correlation.
 - Use the **Admin** tab in the right workspace panel to open observability.
 - Access is protected by an admin passphrase sent in `X-Admin-Passphrase` to `GET /api/health/observability`.
-- By default, the configured passphrase hash corresponds to `born a saint`.
-- For production, set your own `OBSERVABILITY_ADMIN_PASSPHRASE_SHA256` to a SHA-256 hash of a different secret sentence.
+- The panel is off until `OBSERVABILITY_ADMIN_PASSPHRASE_SHA256` is set in `.env` to the SHA-256 hash of a secret sentence of your own (`printf '%s' 'your sentence' | sha256sum`). Never commit the sentence.
 - Event retention is controlled with `OBSERVABILITY_RETENTION_DAYS`.
 
 ## Testing

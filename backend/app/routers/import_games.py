@@ -412,6 +412,9 @@ async def run_import(
         logger.info("Stopped import job %s: no longer running (expired or cancelled)", job_id)
         return None
     except Exception as exc:
+        # The stream only reaches whoever is watching; the log is where an
+        # unattended sync's failure (a DNS blip, a Chess.com outage) is found.
+        logger.exception("Import of %s failed (job %s)", username, job_id)
         await queue.put({"type": "error", "message": str(exc)})
         return None
     return total_new_games

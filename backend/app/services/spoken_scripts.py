@@ -83,8 +83,23 @@ def speak_move(match: re.Match[str], side: Side | None) -> str:
     if piece := match.group("piece"):
         name = _PIECES[piece]
         to = match.group("pto")
+        # Nbd2 with knights on b1 and f3: only the notation says which one, so say it too.
+        if disamb := match.group("disamb"):
+            if len(disamb) == 2:
+                which = f"the {name} on {disamb}"
+            elif disamb.isalpha():
+                which = f"the {disamb}-{name}"
+            else:
+                which = f"the {name} on rank {disamb}"
+        else:
+            which = None
         if match.group("pcap"):
-            said = f"Take on {to} with the {name}." if yours else f"{who} takes on {to} with the {name}."
+            said = (
+                f"Take on {to} with {which or 'the ' + name}." if yours
+                else f"{who} takes on {to} with {which or 'the ' + name}."
+            )
+        elif which:
+            said = f"{which[0].upper()}{which[1:]} to {to}." if yours else f"{who} plays {which} to {to}."
         else:
             said = f"{name.capitalize()} to {to}." if yours else f"{who} plays {name} to {to}."
         return finish(said)
@@ -162,8 +177,13 @@ def script_problems(written: str, spoken: str) -> list[str]:
     for pattern, what in ((_FILE, "files"), (_RANK_PHRASE, "ranks")):
         want = {match.lower().replace(" ", "-") for match in (m.group(0) for m in pattern.finditer(plain))}
         have = {match.lower().replace(" ", "-") for match in (m.group(0) for m in pattern.finditer(spoken))}
-        if {w.split("-")[0] for w in want} - {h.split("-")[0] for h in have}:
+        wanted, had = {w.split("-")[0] for w in want}, {h.split("-")[0] for h in have}
+        if wanted - had:
             problems.append(f"{what} the comment names are missing: {sorted(want)}")
+        # The board lights what she says, so an extra file or rank lights squares
+        # the page never mentions.
+        if had - wanted:
+            problems.append(f"{what} the comment does not name: {sorted(had - wanted)}")
     if _NOTATION.search(spoken):
         problems.append(f"notation left in: {_NOTATION.search(spoken).group(0)}")
     if "\u2014" in spoken:

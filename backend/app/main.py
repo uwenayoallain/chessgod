@@ -11,6 +11,8 @@ import httpx
 import psutil
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+from app.body_limit import BodyLimitMiddleware
 from sqlalchemy import event
 from starlette.requests import Request
 
@@ -268,13 +270,19 @@ async def _auto_sync_worker(http_client: httpx.AsyncClient, stop_event: asyncio.
                     if not auto_sync.due(last.get(username), now, interval):
                         continue
                     started_at = datetime.now(UTC)
-                    async with async_session_factory() as session:
-                        job_id = await create_import_job(session, username)
-                        await session.commit()
-                    if job_id is None:
-                        # Somebody is importing this player already.
-                        continue
-                    new_games = await run_import(username, http_client, job_id=job_id)
+                    try:
+                        async with async_session_factory() as session:
+                            job_id = await create_import_job(session, username)
+                            await session.commit()
+                        if job_id is None:
+                            # Somebody is importing this player already.
+                            continue
+                        new_games = await run_import(username, http_client, job_id=job_id)
+                    except Exception:
+                        # One player's failure must still start the backoff and
+                        # must not skip the players after it.
+                        logger.exception("Automatic sync of %s failed", username)
+                        new_games = None
                     last[username] = (now, new_games is not None)
                     store.record_background_task(
                         "auto_sync",
@@ -396,6 +404,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="ChessGod", version="0.1.0", lifespan=lifespan)
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

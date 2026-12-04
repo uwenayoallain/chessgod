@@ -55,7 +55,8 @@ class Settings(BaseSettings):
     observability_slow_request_ms: int = Field(default=500, ge=1)
     observability_slow_query_ms: int = Field(default=100, ge=1)
     observability_n_plus_one_threshold: int = Field(default=20, ge=1)
-    observability_admin_passphrase_sha256: str = "3f665a20748df42949e495a1b363194e5c5ab24b12080232a8ec3263fcb2145e"
+    # Empty switches the admin panel off; set OBSERVABILITY_ADMIN_PASSPHRASE_SHA256 in .env.
+    observability_admin_passphrase_sha256: str = ""
     tree_max_depth: int = 40
     # How long the backend keeps warming the expensive read caches after the
     # last request from a person. Ten minutes matches the crawler's own

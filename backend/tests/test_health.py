@@ -10,7 +10,18 @@ from app.models.base import Base
 from app.services.observability import get_observability_store
 
 
-ADMIN_PASSPHRASE = "born a saint"
+ADMIN_PASSPHRASE = "a test sentence nobody deploys"
+
+
+@pytest.fixture(autouse=True)
+def _admin_passphrase(monkeypatch):
+    import hashlib
+
+    from app.config import settings
+
+    monkeypatch.setattr(
+        settings, "observability_admin_passphrase_sha256", hashlib.sha256(ADMIN_PASSPHRASE.encode()).hexdigest()
+    )
 
 
 @pytest.fixture(scope="module")
