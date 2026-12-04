@@ -321,7 +321,11 @@ export function EngineAnalyzeBatch({
             role="progressbar"
           >
             {/* A run that has barely started still deserves a visible sliver. */}
-            <i style={{ width: `${coveragePercent > 0 ? Math.max(coveragePercent, 1.5) : 0}%` }} />
+            <i
+              style={{
+                transform: `scaleX(${(coveragePercent > 0 ? Math.max(coveragePercent, 1.5) : 0) / 100})`,
+              }}
+            />
           </div>
           {remaining > 0 ? (
             <p className="coverage-meter__next">

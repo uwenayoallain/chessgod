@@ -36,6 +36,8 @@
 body {
   margin: 0;
   height: 100vh;
+  /* The visible viewport on phones, where 100vh runs under the URL bar. */
+  height: 100dvh;
   overflow: hidden;
   background-size: 28px 28px;
   -webkit-font-smoothing: antialiased;
@@ -59,6 +61,7 @@ button {
 
 #root {
   height: 100vh;
+  height: 100dvh;
   display: flex;
 }
 
@@ -66,6 +69,7 @@ button {
   display: flex;
   flex-direction: column;
   height: 100vh;
+  height: 100dvh;
   width: 100vw;
   overflow: hidden;
 }
@@ -363,23 +367,6 @@ button {
   gap: 8px;
 }
 
-.button:hover {
-  background: var(--surface-3);
-}
-
-.button:active {
-  background: var(--surface-3);
-  opacity: 0.8;
-}
-.button--primary:hover {
-  background: #2563eb;
-  border-color: #2563eb;
-  box-shadow: 0 6px 16px var(--accent-soft);
-}
-.button--ghost:hover {
-  background: var(--surface-2);
-}
-
 .badge {
   display: inline-flex;
   align-items: center;
@@ -448,7 +435,6 @@ button {
 /* Add padding to pieces so they don't blow up and touch boundaries */
 .board-frame__board [data-square='true'] > svg {
   transform: scale(0.85);
-  transition: transform 150ms ease;
 }
 
 .board-frame__player {
@@ -537,7 +523,9 @@ button {
 
 .progress__value {
   height: 100%;
-  transition: width 200ms ease;
+  width: 100%;
+  transform-origin: left;
+  transition: transform 200ms ease;
 }
 
 @keyframes progressIndeterminate {
@@ -607,8 +595,10 @@ button {
     opacity 150ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-.move-row:hover {
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .move-row:hover {
+    background: var(--surface-2);
+  }
 }
 
 .move-row:last-child {
@@ -802,7 +792,8 @@ button {
 .skeleton {
   height: 16px;
   background: var(--surface-3);
-  animation: skeleton-pulse 0.9s ease-in-out infinite alternate;
+  /* Still for the first 300ms, so a fast load shows a placeholder, not a flash. */
+  animation: skeleton-pulse 0.9s ease-in-out 300ms infinite alternate;
 }
 
 @keyframes skeleton-pulse {
@@ -1165,6 +1156,23 @@ button {
   animation: spin 1s linear infinite;
 }
 
+/* A frozen spinner reads as hung: under reduced motion it breathes instead.
+   !important beats the global reduced-motion reset below. */
+@keyframes spin-calm {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation-name: spin-calm !important;
+    animation-duration: 1.6s !important;
+    animation-timing-function: ease-in-out !important;
+    animation-iteration-count: infinite !important;
+  }
+}
+
 .engine-line {
   border-bottom: 1px solid var(--border-soft);
 }
@@ -1233,23 +1241,6 @@ button {
   transition:
     background-color 150ms ease,
     color 150ms ease;
-}
-
-/* Board move markers: annotation icons on squares */
-@keyframes markerPop {
-  0% {
-    transform: scale(0.76);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-.board-move-marker {
-  animation: markerPop 160ms ease-out forwards;
-  transform-origin: top right;
 }
 
 /* Board frame enhancements */
@@ -1778,51 +1769,6 @@ button {
   font: inherit;
 }
 
-/* Collapsible workspace sections (the accordion inside the two tabs). Closed
-   sections unmount their content, so only the header row remains. */
-.section {
-  display: flex;
-  flex-direction: column;
-  flex: 0 0 auto;
-}
-
-.section__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.section__toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: none;
-  border: none;
-  padding: 4px 0;
-  cursor: pointer;
-  font: inherit;
-}
-
-.section__toggle:hover {
-  color: inherit;
-}
-
-.section__label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  text-align: left;
-}
-
-.section__description {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--text-faint);
-}
-
 .training-library__heading strong {
   font-weight: 700;
   color: var(--text);
@@ -1831,12 +1777,6 @@ button {
 /* A bar at zero is noise; only show progress once there is some. */
 .training-topic__track {
   opacity: 0.55;
-}
-
-.section__meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* Improvement training room: the amber clock is the single visual signature.
@@ -2345,7 +2285,6 @@ button {
 }
 
 .button:focus-visible,
-.section__toggle:focus-visible,
 .training-topic:focus-visible,
 .workspace-tabs__button:focus-visible,
 .theme-selector__option:focus-visible,
@@ -2482,13 +2421,25 @@ button {
   border-width: 1px;
 }
 
+.engine-bar__stack {
+  position: relative;
+}
+
+/* Black's share scales over a full-width white fill: a composited transform
+   rather than a width the browser lays out on every engine update. */
 .engine-bar__black {
-  width: var(--black-percent);
+  position: relative;
+  z-index: 1;
+  width: 100%;
   height: 100%;
-  transition: width 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: left;
+  transform: scaleX(var(--black-share));
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .engine-bar__white {
+  position: absolute;
+  inset: 0;
   height: 100%;
 }
 
@@ -2517,12 +2468,6 @@ button {
 .workspace-sidebar--collapsed .workspace-sidebar__tabs .button {
   min-height: 42px;
   gap: 5px;
-}
-
-.section__toggle {
-  min-height: 40px;
-  flex: 1;
-  color: var(--text);
 }
 
 .engine-lines__title {
@@ -2904,8 +2849,6 @@ body {
   font-weight: 600;
 }
 
-/* Same reason as the engine signal: the ring is a pseudo-element animated by
-   scale and opacity, not a box-shadow the browser repaints forever. */
 .header__user-dot {
   position: relative;
   width: 7px;
@@ -2913,29 +2856,6 @@ body {
   border-radius: 50%;
   background: var(--accent);
   box-shadow: none;
-}
-
-.header__user-dot::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  opacity: 0;
-  pointer-events: none;
-  animation: liveDotPulse 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-@keyframes liveDotPulse {
-  0% {
-    opacity: 0.6;
-    transform: scale(1);
-  }
-  70%,
-  100% {
-    opacity: 0;
-    transform: scale(2.4);
-  }
 }
 
 .header__change-player {
@@ -3125,7 +3045,8 @@ body {
   box-shadow: none;
   transition:
     background 120ms ease,
-    color 120ms ease;
+    color 120ms ease,
+    transform 160ms var(--ease-out);
 }
 
 .button:hover:not(:disabled) {
@@ -3455,28 +3376,6 @@ body {
   gap: 12px;
 }
 
-.section {
-  gap: 0;
-  border-bottom: 1px solid var(--border-soft);
-}
-
-.section__header {
-  min-height: 42px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.section__title {
-  font-family: var(--font-body);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0;
-  text-transform: none;
-  color: var(--text);
-}
-
 /* ── Engine readout ───────────────────────────────────────────────────────── */
 
 .engine-lines__title span {
@@ -3668,8 +3567,10 @@ body {
   color: var(--text-faint);
 }
 
-.table tr:hover td {
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .table tr:hover td {
+    background: var(--surface-2);
+  }
 }
 
 .result-bar {
@@ -3933,12 +3834,6 @@ body {
   min-height: 88px;
 }
 
-/* An open accordion body: its panels arrive at different times, and each one
-   landing moved every section beneath it. */
-.section > .theory-stack {
-  min-height: 260px;
-}
-
 .panel__body {
   min-height: 96px;
 }
@@ -4087,8 +3982,10 @@ body {
 .coverage-meter__track i {
   display: block;
   height: 100%;
+  width: 100%;
+  transform-origin: left;
   background: var(--accent);
-  transition: width 300ms ease;
+  transition: transform 300ms ease;
 }
 
 .coverage-meter__next {
@@ -4228,9 +4125,16 @@ body {
   box-shadow: none;
 }
 
-.training-topic:hover {
-  background: var(--surface-2);
-  transform: none;
+@media (hover: hover) and (pointer: fine) {
+  .training-topic:hover {
+    background: var(--surface-2);
+    transform: none;
+  }
+}
+
+/* The old layer drew a warning-orange rule under a hovered topic. */
+.training-topic:hover:not(.training-topic--selected) {
+  border-color: var(--border-soft);
 }
 
 .training-topic--selected {
@@ -4272,6 +4176,7 @@ body {
 }
 
 .drill-card {
+  padding: 12px 14px;
   border: 1px solid var(--border);
 }
 
@@ -4280,8 +4185,10 @@ body {
   border-radius: var(--radius);
   background: var(--surface-2);
   box-shadow: none;
+  color: var(--text-muted);
   font-family: var(--font-body);
   font-weight: 700;
+  transform: none;
 }
 
 .drill-card__prompt {
@@ -4314,10 +4221,11 @@ body {
   text-transform: none;
 }
 
-.game-card:hover,
-.family-row:hover {
-  border-color: var(--border);
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  .family-row:hover {
+    border-color: var(--border);
+    background: var(--surface-2);
+  }
 }
 
 .game-card--active,
@@ -4342,7 +4250,7 @@ body {
 }
 
 .theme-selector__dropdown {
-  animation: dropdownEntrance 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: dropdownEntrance 0.16s var(--ease-out);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border);
@@ -4415,7 +4323,7 @@ body {
   gap: 20px;
   width: 100%;
   max-width: 380px;
-  animation: landingFadeUp 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: landingFadeUp 0.35s var(--ease-out);
 }
 
 .landing__inner > * {
@@ -4517,54 +4425,13 @@ body {
 
 /* ── UI Animations & Micro-interactions Polish ───────────────────────────── */
 
-.section__chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  color: var(--text-muted);
-  transition:
-    transform 0.22s cubic-bezier(0.4, 0, 0.2, 1),
-    color 0.15s ease;
-}
-
-.section__toggle:hover .section__chevron {
-  color: var(--text);
-}
-
-/* The open marker keys off `.section--open`, which is the class the component
-   actually sets (on the <section>). It read `.section__header--open` (a class
-   nothing has ever applied), so the chevron kept pointing right while the
-   section was open, and the only signal that it was open was the content. */
-.section--open .section__chevron {
-  transform: rotate(90deg);
-  color: var(--accent-text);
-}
-
-.section__content-wrapper {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.24s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.section__content-wrapper--open {
-  grid-template-rows: 1fr;
-}
-
-.section__content-inner {
-  min-height: 0;
-  overflow: hidden;
-}
-
 .button:active:not(:disabled) {
   transform: scale(0.97);
 }
 
 .move-btn {
-  transition:
-    background-color 0.12s ease,
-    transform 0.08s ease,
-    color 0.12s ease;
+  /* Only the press scales; the active highlight snaps while stepping. */
+  transition: transform 80ms ease;
 }
 
 .move-btn:active {
@@ -4655,19 +4522,14 @@ body {
 .game-card {
   transition:
     background-color 0.15s ease,
-    border-color 0.15s ease,
-    transform 0.08s ease,
-    box-shadow 0.15s ease;
+    border-color 0.15s ease;
 }
 
-.game-card:hover {
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  transform: translateY(-1px);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
-}
-
-.game-card:active {
-  transform: translateY(0);
+/* A library of cards: a lift on every row read as motion, the border is enough. */
+@media (hover: hover) and (pointer: fine) {
+  .game-card:hover {
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  }
 }
 
 .game-card--active {
@@ -4732,13 +4594,7 @@ body {
 }
 
 .drill-feedback {
-  animation: feedbackPop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.eval-graph__cursor {
-  transition:
-    x1 0.12s ease,
-    x2 0.12s ease;
+  animation: feedbackPop 0.22s var(--ease-out);
 }
 
 .eval-graph__marker {
@@ -4784,11 +4640,13 @@ body {
     opacity 0.12s ease;
 }
 
-.quick-pick-pill:hover {
-  background: var(--surface-3);
-  border-color: var(--accent);
-  color: var(--accent-text);
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .quick-pick-pill:hover {
+    background: var(--surface-3);
+    border-color: var(--accent);
+    color: var(--accent-text);
+    transform: translateY(-1px);
+  }
 }
 
 .quick-pick-pill:active {
@@ -5605,10 +5463,16 @@ body {
   cursor: pointer;
 }
 
-.points-lost__fix:hover,
 .points-lost__fix:focus-visible {
   border-color: var(--text-faint);
   background: var(--surface-2);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .points-lost__fix:hover {
+    border-color: var(--text-faint);
+    background: var(--surface-2);
+  }
 }
 
 .points-lost__fix-moves {
@@ -5665,9 +5529,10 @@ body {
 .course-bar > span {
   display: block;
   height: 100%;
-  border-radius: inherit;
+  width: 100%;
+  transform-origin: left;
   background: var(--accent);
-  transition: width 400ms ease;
+  transition: transform 400ms var(--ease-out);
 }
 
 .course {
@@ -5686,6 +5551,10 @@ body {
 }
 
 .course-tabs__tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
   padding: 0.45rem 0.5rem;
   border: 0;
   border-radius: calc(var(--radius) - 2px);
@@ -5701,6 +5570,19 @@ body {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow-sm);
+}
+
+/* The king otherwise inherits the crest's 78% and fills the tab. */
+.course-tabs__tab .title-piece {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex-shrink: 0;
+}
+
+/* The black king is nearly the dark theme's surface colour: keyline it. */
+:root:not(.light) .course-tabs__tab[data-side='black'] .title-piece {
+  filter: drop-shadow(0 0 0.6px rgba(255, 255, 255, 0.9))
+    drop-shadow(0 0 1px rgba(255, 255, 255, 0.45));
 }
 
 .course-summary {
@@ -6055,6 +5937,10 @@ body {
 .training-chip__bar > span {
   display: block;
   height: 100%;
+  width: 100%;
+  transform-origin: left;
+  /* Fills as the XP token lands, not before it leaves the toast. */
+  transition: transform 420ms var(--ease-out);
 }
 
 /* Today. */
@@ -6245,9 +6131,10 @@ body {
 .quest__bar > span {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  width: 100%;
+  transform-origin: left;
   background: var(--text-muted);
-  transition: width 400ms ease;
+  transition: transform 400ms var(--ease-out);
 }
 
 .quest__count {
@@ -6327,7 +6214,7 @@ body {
   background: var(--surface);
   box-shadow: var(--shadow);
   pointer-events: auto;
-  animation: celebration-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1.3);
+  animation: celebration-in 260ms var(--ease-pop);
 }
 
 .celebration[data-kind='xp'] {
@@ -6958,6 +6845,13 @@ body {
    danger red: gold and yellow-green collapse under protanopia whatever the hue,
    so they are separated by lightness: paler than green on dark (ΔE 18.7
    normal, 11.7 protan), deeper than green on light (19.5 normal, 15.7 deutan). */
+/* Motion curves shared by every layer: enter/exit, on-screen moves, pops. */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-pop: cubic-bezier(0.2, 0.9, 0.3, 1.3);
+}
+
 :root,
 .dark {
   --reward: #f7d16b;
@@ -7199,7 +7093,7 @@ body {
 
 .celebration[data-kind='level'] .crest,
 .celebration[data-kind='achievement'] .medallion {
-  animation: crest-pop 620ms cubic-bezier(0.2, 0.9, 0.3, 1.35);
+  animation: crest-pop 620ms var(--ease-pop);
 }
 
 .celebration[data-kind='level'] .celebration__text strong {
@@ -7408,10 +7302,6 @@ body {
     0 0 12px var(--reward-soft);
 }
 
-.week-rank-figure[data-promoted] .week-rank li[data-today] .title-piece {
-  animation: promote 900ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
-}
-
 .today-card__step {
   display: flex;
   flex-wrap: wrap;
@@ -7546,14 +7436,16 @@ body {
 .rush__life .title-piece {
   width: 100%;
   height: 100%;
+  /* A lost king topples from its base, gathering speed as it falls. */
+  transform-origin: 50% 90%;
   transition:
-    transform 260ms ease,
+    transform 260ms cubic-bezier(0.55, 0, 1, 0.45),
     opacity 260ms ease;
 }
 
 .rush__life[data-lost] .title-piece {
   opacity: 0.35;
-  transform: rotate(90deg) translateX(15%);
+  transform: translate(-40%, -25%) rotate(90deg);
 }
 
 .course-line__actions {
@@ -7594,6 +7486,9 @@ body {
 }
 
 .week-rank li[data-today] .week-rank__day {
+  /* Inside today's 2px outline rather than cut by it. */
+  bottom: 4px;
+  left: 5px;
   color: inherit;
   font-weight: 800;
 }
@@ -7630,8 +7525,14 @@ body {
   animation: none;
 }
 
-.week-rank li[data-today][data-met] .title-piece {
-  animation: piece-land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.25);
+/* data-fresh: the goal was met this session, so the landing is news. Opening
+   Review on a day already met shows the pawn standing still. */
+.week-rank-figure[data-fresh] .week-rank li[data-today][data-met] .title-piece {
+  animation: piece-land 420ms var(--ease-pop);
+}
+
+.week-rank-figure[data-fresh][data-promoted] .week-rank li[data-today] .title-piece {
+  animation: promote 900ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 
 /* Less gold once a list is finished: the icon and the XP say it. */
@@ -7692,13 +7593,39 @@ body {
 }
 
 .celebration[data-leaving]:not([data-kind='xp']) {
-  animation: celebration-out 160ms ease-in forwards;
+  animation: celebration-out 160ms var(--ease-out) forwards;
 }
 
 @keyframes celebration-out {
   to {
     opacity: 0;
     transform: translateY(-4px) scale(0.97);
+  }
+}
+
+/* On a phone the stack sits at the bottom, so toasts rise from and sink back
+   to the bottom edge. */
+@keyframes celebration-in-low {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.92);
+  }
+}
+
+@keyframes celebration-out-low {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+@media (max-width: 640px) {
+  .celebration {
+    animation-name: celebration-in-low;
+  }
+
+  .celebration[data-leaving]:not([data-kind='xp']) {
+    animation-name: celebration-out-low;
   }
 }
 
@@ -7853,6 +7780,15 @@ summary,
   line-height: 1.05;
 }
 
+.promotion {
+  transition: opacity 160ms var(--ease-out);
+}
+
+.promotion[data-closing] {
+  opacity: 0;
+  pointer-events: none;
+}
+
 @keyframes promotion-fade {
   from {
     opacity: 0;
@@ -7965,6 +7901,7 @@ summary,
 .title-ladder__rank .title-piece {
   width: 78%;
   height: 78%;
+  transition: transform 160ms ease;
 }
 
 /* Titles not yet reached wait as silhouettes. */
@@ -8018,13 +7955,16 @@ summary,
   cursor: pointer;
 }
 
-.title-ladder__play:hover {
-  background: rgba(255, 255, 255, 0.12);
+@media (hover: hover) and (pointer: fine) {
+  .title-ladder__play:hover {
+    background: rgba(255, 255, 255, 0.12);
+  }
 }
 
-.title-ladder__rank li:hover .title-piece {
-  transform: translateY(-6%);
-  transition: transform 160ms ease;
+@media (hover: hover) and (pointer: fine) {
+  .title-ladder__rank li:hover .title-piece {
+    transform: translateY(-6%);
+  }
 }
 
 .sound-switch {
@@ -8098,7 +8038,8 @@ summary,
 }
 
 .race__piece {
-  transition: left 700ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  left: 0;
+  transition: transform 700ms cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 
 .race__goal {
@@ -8318,7 +8259,15 @@ summary,
 }
 
 .result-hero > .medallion {
-  animation: crest-pop 620ms cubic-bezier(0.2, 0.9, 0.3, 1.35);
+  /* A result screen opens after every set: a settle, not the promotion pop. */
+  animation: medal-settle 400ms var(--ease-out);
+}
+
+@keyframes medal-settle {
+  from {
+    transform: scale(0.85);
+    opacity: 0;
+  }
 }
 
 .result-hero__text {
@@ -8379,35 +8328,36 @@ summary,
 .result-rank .title-piece {
   width: 80%;
   height: 80%;
-  animation: piece-land 380ms cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+  animation: piece-land 380ms var(--ease-pop) both;
 }
 
+/* Gaps shrink as the rank fills, so the set lands as one gesture. */
 .result-rank li:nth-child(2) .title-piece {
-  animation-delay: 60ms;
+  animation-delay: 55ms;
 }
 .result-rank li:nth-child(3) .title-piece {
-  animation-delay: 120ms;
+  animation-delay: 105ms;
 }
 .result-rank li:nth-child(4) .title-piece {
-  animation-delay: 180ms;
+  animation-delay: 150ms;
 }
 .result-rank li:nth-child(5) .title-piece {
-  animation-delay: 240ms;
+  animation-delay: 190ms;
 }
 .result-rank li:nth-child(6) .title-piece {
-  animation-delay: 300ms;
+  animation-delay: 225ms;
 }
 .result-rank li:nth-child(7) .title-piece {
-  animation-delay: 360ms;
+  animation-delay: 255ms;
 }
 .result-rank li:nth-child(8) .title-piece {
-  animation-delay: 420ms;
+  animation-delay: 280ms;
 }
 .result-rank li:nth-child(9) .title-piece {
-  animation-delay: 480ms;
+  animation-delay: 300ms;
 }
 .result-rank li:nth-child(10) .title-piece {
-  animation-delay: 540ms;
+  animation-delay: 315ms;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8429,7 +8379,8 @@ summary,
   font-weight: 800;
   pointer-events: none;
   transform: translate(-50%, -50%);
-  animation: xp-flight 700ms cubic-bezier(0.55, 0, 0.35, 1) forwards;
+  /* Leaves once the toast has settled in, not while it is still fading up. */
+  animation: xp-flight 700ms cubic-bezier(0.55, 0, 0.35, 1) 240ms both;
 }
 
 @keyframes xp-flight {
@@ -8520,13 +8471,13 @@ summary,
 }
 
 .landing__promise li:nth-child(1) .medallion {
-  animation: crest-pop 620ms 120ms both;
+  animation: crest-pop 620ms both;
 }
 .landing__promise li:nth-child(2) .medallion {
-  animation: crest-pop 620ms 220ms both;
+  animation: crest-pop 620ms 50ms both;
 }
 .landing__promise li:nth-child(3) .medallion {
-  animation: crest-pop 620ms 320ms both;
+  animation: crest-pop 620ms 90ms both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -8545,12 +8496,15 @@ button.training-chip {
   cursor: pointer;
   transition:
     border-color 150ms ease,
-    background-color 150ms ease;
+    background-color 150ms ease,
+    transform 160ms var(--ease-out);
 }
 
-button.training-chip:hover {
-  border-color: var(--reward-edge);
-  background: var(--surface-2);
+@media (hover: hover) and (pointer: fine) {
+  button.training-chip:hover {
+    border-color: var(--reward-edge);
+    background: var(--surface-2);
+  }
 }
 
 /* Badges by family, with the closest to earning first. */
@@ -9288,7 +9242,8 @@ button.training-chip:hover {
   background-image: linear-gradient(rgba(38, 174, 82, 0.42), rgba(38, 174, 82, 0.42));
   box-shadow: inset 0 0 0 3px rgba(38, 174, 82, 0.95);
   pointer-events: none;
-  animation: hint-square 1.4s ease-in-out infinite;
+  /* Twice draws the eye; forever would nag while the player thinks. */
+  animation: hint-square 1.4s ease-in-out 2;
 }
 
 @keyframes hint-square {
@@ -9619,10 +9574,11 @@ button.training-chip:hover {
   content: '';
   display: block;
   height: 100%;
-  width: var(--share, 0%);
-  border-radius: inherit;
+  width: 100%;
+  transform-origin: left;
+  transform: scaleX(var(--share, 0));
   background: linear-gradient(90deg, #c9a13f, var(--reward));
-  transition: width 600ms ease-out;
+  transition: transform 600ms var(--ease-out);
 }
 
 .achievement {
@@ -9770,16 +9726,23 @@ button.training-chip:hover {
   text-align: center;
   cursor: pointer;
   transition:
-    transform 140ms ease,
+    transform 160ms var(--ease-out),
     border-color 140ms ease,
     box-shadow 140ms ease;
 }
 
-.trophy-tile:hover,
 .trophy-tile[aria-expanded='true'] {
   transform: translateY(-2px);
   border-color: var(--text-faint);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trophy-tile:hover {
+    transform: translateY(-2px);
+    border-color: var(--text-faint);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  }
 }
 
 .trophy-tile:focus-visible {
@@ -9794,12 +9757,20 @@ button.training-chip:hover {
   box-shadow: inset 0 0 0 1px rgba(247, 209, 107, 0.18);
 }
 
-.trophy-tile[data-unlocked]:hover,
 .trophy-tile[data-unlocked][aria-expanded='true'] {
   box-shadow:
     inset 0 0 0 1px rgba(247, 209, 107, 0.3),
     0 6px 18px rgba(0, 0, 0, 0.25),
     0 0 18px rgba(247, 209, 107, 0.18);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trophy-tile[data-unlocked]:hover {
+    box-shadow:
+      inset 0 0 0 1px rgba(247, 209, 107, 0.3),
+      0 6px 18px rgba(0, 0, 0, 0.25),
+      0 0 18px rgba(247, 209, 107, 0.18);
+  }
 }
 
 .trophy-tile:not([data-unlocked]) .medallion {
@@ -9940,9 +9911,11 @@ button.sparring__game {
   cursor: pointer;
 }
 
-button.sparring__game:hover {
-  background: var(--surface-2);
-  border-color: var(--border);
+@media (hover: hover) and (pointer: fine) {
+  button.sparring__game:hover {
+    background: var(--surface-2);
+    border-color: var(--border);
+  }
 }
 
 button.sparring__game:focus-visible {
@@ -10292,8 +10265,10 @@ button.sparring__game:disabled {
   cursor: pointer;
 }
 
-.deviation-table__row:hover > td {
-  background: color-mix(in srgb, var(--text) 4%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .deviation-table__row:hover > td {
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+  }
 }
 
 /* Study Guide & Master Playbooks */
@@ -11037,5 +11012,142 @@ button.sparring__game:disabled {
   .study-trainer__autoread,
   .study-trainer__marks {
     transition: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   POLISH: press feedback, quiet colours for good news, and the phone.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Good news is not a warning: orange stays for things that need care. */
+.training-topic__title em {
+  color: var(--accent-text);
+}
+
+.recurrence--habit,
+.recurrence--repeated,
+.improvement-summary > div:nth-child(3) strong {
+  color: var(--text-muted);
+  font-weight: 800;
+}
+
+/* A ghost button has no visible box, so its label lines up with the text
+   above it instead of sitting a padding's width in. */
+.hint-control__row > .button--ghost:first-child,
+.repertoire-check__actions > .button--ghost:first-child,
+.train-callout > .button--ghost,
+.callout > .button--ghost:first-child {
+  margin-left: -14px;
+}
+
+/* Every pressable thing answers the press. */
+.review-pages__chip,
+.review-views__button,
+.course-tabs__tab {
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.review-pages__chip:active,
+.review-views__button:active,
+.course-tabs__tab:active,
+button.training-chip:active,
+.trophy-tile:active {
+  transform: scale(0.97);
+}
+
+/* A full-width row would visibly shrink: it darkens instead. */
+.training-topic:active {
+  background: var(--surface-3);
+}
+
+/* ── The phone ──────────────────────────────────────────────────────────── */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* The app scrolls inside its panels; the page itself never rubber-bands. */
+html,
+body {
+  overscroll-behavior-y: none;
+}
+
+button,
+[role='button'],
+summary {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* A long press on the board drags a piece, never selects or calls a menu. */
+.board-frame__board {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Under 16px iOS zooms the page into the field. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@media screen and (max-width: 900px) {
+  .workspace {
+    overscroll-behavior: contain;
+    /* The status strip overlays the bottom band; nothing scrolls under it. */
+    padding-bottom: var(--evaluation-bar-height);
+  }
+}
+
+/* Small targets grow an invisible hit area, so rows keep their height. */
+@media (pointer: coarse) {
+  .review-pages__chip,
+  .today-card__goal-option,
+  .today-card__more > summary,
+  .scoresheet__result,
+  .study-resource__link,
+  .family-row__chevron,
+  .deviation-table td > .button {
+    position: relative;
+  }
+
+  .review-pages__chip::before,
+  .today-card__goal-option::before,
+  .today-card__more > summary::before,
+  .scoresheet__result::before,
+  .study-resource__link::before,
+  .family-row__chevron::before,
+  .deviation-table td > .button::before {
+    content: '';
+    position: absolute;
+    inset: -9px 0;
+  }
+
+  .today-card__more > summary::before {
+    inset: -13px 0;
+  }
+
+  .family-row__chevron::before {
+    inset: -9px -8px;
+  }
+}
+
+/* The header at 320-400px: the logo keeps its size, the name goes first. */
+.header__brand {
+  flex-shrink: 0;
+}
+
+@media (max-width: 400px) {
+  .header__user {
+    display: none;
   }
 }

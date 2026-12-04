@@ -103,7 +103,7 @@ export function Header() {
       <div className="header__actions">
         {username && hasLibrary && (
           <>
-            <div className="header__user" title="Active player">
+            <div className="header__user" title={username}>
               <span className="header__user-dot" aria-hidden="true" />
               <span>{username}</span>
             </div>
