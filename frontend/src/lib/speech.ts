@@ -421,6 +421,27 @@ function decodeClip(data: NarrateResponse): Clip {
   return { url: URL.createObjectURL(blob), cues: Array.isArray(data.cues) ? data.cues : [] }
 }
 
+const BUSY_RETRIES = 2
+const BUSY_RETRY_MS = 1_500
+
+/** The server answers 429 while its voice queue is full; that is a wait, not a failure. */
+async function postNarrate(body: { text: string; side?: SpeechSide }, signal?: AbortSignal) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await api.post<NarrateResponse>(
+        '/api/study/tts/narrate',
+        body,
+        signal ? { signal } : {},
+      )
+    } catch (error) {
+      const status = (error as { response?: { status?: number } }).response?.status
+      if (status !== 429 || attempt >= BUSY_RETRIES || signal?.aborted) throw error
+      await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS * (attempt + 1)))
+      if (signal?.aborted) throw error
+    }
+  }
+}
+
 /** Ask the server for a clip once, however many callers want it at the same time. */
 function requestClip(
   key: string,
@@ -432,8 +453,7 @@ function requestClip(
   if (inFlight) return inFlight
   const body: { text: string; side?: SpeechSide } = { text }
   if (options?.side) body.side = options.side
-  const request = api
-    .post<NarrateResponse>('/api/study/tts/narrate', body, signal ? { signal } : {})
+  const request = postNarrate(body, signal)
     .then((response) => {
       const clip = decodeClip(response.data)
       remember(key, clip)
@@ -488,10 +508,34 @@ export function prefetchSpeech(text: string, options?: SpeechOptions): Promise<v
   if (!spoken) return Promise.resolve()
   const key = cacheKey(spoken, options)
   if (clips.has(key)) return Promise.resolve()
-  return requestClip(key, spoken, options).then(
-    () => undefined,
-    () => undefined,
-  )
+  return prefetchSlot(() =>
+    clips.has(key) ? Promise.resolve() : requestClip(key, spoken, options).then(() => undefined),
+  ).catch(() => undefined)
+}
+
+/**
+ * Prefetches go two at a time. The server synthesises three clips at once and
+ * refuses past a short queue, so a line of twenty uncached comments asked all at
+ * once would fill it and the learner's own Play would be the one refused.
+ */
+const PREFETCH_CONCURRENCY = 2
+let prefetchRunning = 0
+const prefetchQueue: Array<() => void> = []
+
+function prefetchSlot(task: () => Promise<void>): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const run = () => {
+      prefetchRunning += 1
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          prefetchRunning -= 1
+          prefetchQueue.shift()?.()
+        })
+    }
+    if (prefetchRunning < PREFETCH_CONCURRENCY) run()
+    else prefetchQueue.push(run)
+  })
 }
 
 /** Stop whatever is being read, at once, and drop any clip still on its way. */

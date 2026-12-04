@@ -562,6 +562,30 @@ def test_prune_disk_drops_the_least_recently_used_clips(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["mid.json", "mid.mp3", "new.json", "new.mp3"]
 
 
+
+def test_prune_disk_keeps_a_clip_played_from_memory(tmp_path):
+    import os
+
+    cache = study_tts.SpeechCache(tmp_path)
+    for age, key in enumerate(["old", "mid", "new"]):
+        for suffix in (".mp3", ".json"):
+            path = tmp_path / f"{key}{suffix}"
+            path.write_bytes(b"x" * 50)
+            os.utime(path, (1000 + age, 1000 + age))
+    # "old" is the most played: it is served from memory and its file never changes.
+    cache.put_memory("old", study_tts.SpeechClip(audio=b"x"))
+    assert cache.get_memory("old") is not None
+    assert cache.prune_disk(max_bytes=200) == 2
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["new.json", "new.mp3", "old.json", "old.mp3"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, 2 * 1024**3), ("", 2 * 1024**3), ("2GB", 2 * 1024**3), ("-5", 2 * 1024**3), (" 1000 ", 1000)],
+)
+def test_the_disk_cap_setting_never_crashes_startup(raw, expected):
+    assert study_tts._disk_max_bytes(raw) == expected
+
 @pytest_asyncio.fixture
 async def tts_api(fake_tts):
     app = FastAPI()
@@ -732,14 +756,17 @@ def _spoken(text: str) -> list[dict]:
 @pytest.mark.parametrize(
     ("text", "side", "squares"),
     [
-        # A square on the mirror rank says nothing to a White narration.
+        # The square a piece heads away from is not the rank it means.
         ("Your rook on d2 heads for the seventh rank.", "white", "a7"),
-        # For Black it does: c2 is on Black's seventh rank.
         ("Your rook lands on c2 the seventh rank", "black", "a2"),
         ("The king on b7 walks along the seventh rank", "black", "a7"),
+        # A square on the rank settles it, whichever side the course is for.
+        ("A rook on c2 sits on the seventh rank.", "white", "a2"),
+        ("Your king on b7 holds the seventh rank.", "black", "a7"),
+        ("Black's rook to c2. The rook is on the seventh rank now.", "white", "a2"),
     ],
 )
-def test_an_ordinal_rank_prefers_the_sentence_owner_over_a_mirror_square(text, side, squares):
+def test_an_ordinal_rank_follows_the_square_it_names_and_not_one_left_behind(text, side, squares):
     ranks = [cue["squares"] for cue in extract_speech_cues(_spoken(text), side) if len(cue["squares"]) == 8]
     assert ranks and ranks[0][0] == squares
 
@@ -751,6 +778,9 @@ def test_an_ordinal_rank_prefers_the_sentence_owner_over_a_mirror_square(text, s
         ("Once White plays d4 castle long.", "black", "c8"),
         ("Black can castle kingside.", "white", "g8"),
         ("If you castle long", "black", "c8"),
+        ("White must now castle kingside.", "black", "g1"),
+        ("Black can now castle kingside.", "white", "g8"),
+        ("If Black takes on d4 castle kingside.", "white", "g1"),
     ],
 )
 def test_a_bare_castle_is_the_students_unless_its_subject_is_beside_it(text, side, king):
