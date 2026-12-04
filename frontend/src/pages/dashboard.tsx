@@ -37,6 +37,7 @@ import { useRetryStore } from '@/components/analysis/retry-mistakes'
 import { OPEN_EXPLORE_EVENT } from '@/lib/explore-position'
 import { useAppStore } from '@/store/app-store'
 import { useIsSparring } from '@/store/spar-store'
+import { useReviewBoard, useReviewBoardDemand } from '@/store/review-board'
 import { Celebrations, OPEN_TODAY_EVENT } from '@/components/training/training-widgets'
 
 export default function Dashboard() {
@@ -246,6 +247,36 @@ function Workspace({ username }: { username: string }) {
   const [sidebarWidth, setSidebarWidth] = useState(initialLayout.sidebarWidth)
   const [railWidth, setRailWidth] = useState(initialLayout.railWidth)
   const workspaceRef = useRef<HTMLDivElement>(null)
+  const boardShellRef = useRef<HTMLDivElement>(null)
+
+  // On a phone, Review folds the board away until something drives it (CSS
+  // reads data-board only in the stacked layout). When it comes back for a
+  // trainer, scroll to it: the question is asked on the board.
+  const reviewBoardOpen = useReviewBoard((state) => state.open)
+  useReviewBoardDemand(activeTab === 'review')
+  useEffect(() => {
+    if (!reviewBoardOpen || activeTab !== 'review') return
+    if (!window.matchMedia?.('(max-width: 900px)').matches) return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    // The board itself, not the engine strip above it, lands just under the
+    // sticky tab bar: on a phone every row counts, and the question is asked
+    // under the board. Measured here because the tab bar sits inside the
+    // scroller, which scrollIntoView does not allow for.
+    const scroller = workspaceRef.current
+    const target =
+      boardShellRef.current?.querySelector<HTMLElement>('.board-frame') ?? boardShellRef.current
+    if (!scroller || !target) return
+    const tabs = scroller.querySelector<HTMLElement>('.workspace-sidebar__tabs')
+    const top =
+      scroller.scrollTop +
+      target.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      (tabs?.offsetHeight ?? 0)
+    scroller.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' })
+    // Only the moment it opens: a move played on an open board must not
+    // pull the reader back up from the text under it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewBoardOpen])
 
   useEffect(() => {
     writeDashboardLayout(getDashboardLayoutStorage(), {
@@ -400,6 +431,7 @@ function Workspace({ username }: { username: string }) {
       <div
         className="workspace"
         data-active-tab={activeTab}
+        data-board={reviewBoardOpen ? 'shown' : 'hidden'}
         ref={workspaceRef}
         style={
           {
@@ -408,7 +440,7 @@ function Workspace({ username }: { username: string }) {
           } as React.CSSProperties
         }
       >
-        <div className="workspace__board-shell">
+        <div className="workspace__board-shell" id="workspace-board" ref={boardShellRef}>
           <div className="workspace__board-panel">
             <ChessBoard
               activeGame={activeGame}

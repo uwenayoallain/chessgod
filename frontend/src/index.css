@@ -2247,10 +2247,6 @@ button {
   inset: 8px 4px;
 }
 
-.resize-handle:hover,
-.resize-handle:hover::after {
-  background: transparent;
-}
 
 .workspace-sidebar__tabs {
   border-bottom-color: var(--border-soft);
@@ -3829,7 +3825,7 @@ body {
 }
 
 .eval-graph__slider:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
   border-radius: var(--radius);
 }
@@ -9208,7 +9204,8 @@ button.training-chip {
   .deviation-table thead tr,
   .deviation-table tbody tr {
     display: grid;
-    grid-template-columns: 2.2rem minmax(0, 1fr) minmax(0, 1fr) auto;
+    /* 3rem: "MOVE" as a header ran into "YOUR MOVE" at 2.2. */
+    grid-template-columns: 3rem minmax(0, 1fr) minmax(0, 1fr) auto;
     align-items: center;
     border-bottom: 1px solid var(--border-soft);
   }
@@ -11269,12 +11266,14 @@ summary {
   -webkit-touch-callout: none;
 }
 
-/* Under 16px iOS zooms the page into the field. */
+/* Under 16px iOS zooms the page into the field. Important on purpose: the
+   .input and .select class rules (13px) outrank a bare element selector, so
+   iOS still zoomed. Checkboxes and sliders hold no text and keep their size. */
 @media (pointer: coarse) {
-  input,
+  input:not([type='checkbox'], [type='radio'], [type='range']),
   select,
   textarea {
-    font-size: 16px;
+    font-size: max(16px, 1em) !important;
   }
 }
 
@@ -11367,17 +11366,13 @@ summary {
   border-radius: 4px;
 }
 
-/* Stats: "Updating" floats over the corner instead of taking a row, which
-   moved the whole page 32px each time a refresh started and ended. */
-.stats-layout {
-  position: relative;
-}
-
-.stats-layout > .refresh-badge {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
+/* Stats: "Updating" has a slot of its own that is always there. A row that
+   came and went moved the page 32px; floated over the corner it covered the
+   first card's label. */
+.stats-layout__status {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 20px;
 }
 
 /* Review page captions run one or two lines; hold two so switching pages
@@ -11502,13 +11497,124 @@ summary {
   background: transparent;
 }
 
+/* The whole shorthand, so the accent stays a centred 1px hairline whatever
+   an earlier rule reset: a bare background-image painted all 8px green. */
 .workspace .resize-handle:hover,
 .workspace .resize-handle:focus-visible,
 .workspace .resize-handle[data-dragging] {
-  background-image: linear-gradient(var(--accent), var(--accent));
+  background: linear-gradient(var(--accent), var(--accent)) center / 1px 100% no-repeat;
 }
 
 .workspace .resize-handle:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   REVIEW ON A PHONE
+   Stacked, the board came first and the day's training started ~830px down.
+   On Review the board folds away until something drives it (data-board, set
+   from store/review-board.ts); the desktop layout never reads the attribute.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.review-views__board {
+  display: none;
+}
+
+@media screen and (max-width: 900px) {
+  .workspace[data-active-tab='review'][data-board='hidden'] .workspace__board-shell {
+    display: none;
+  }
+
+  /* It fades in rather than appearing in one frame, and folding it away is
+     instant. Opacity only: a transform would move the rectangle the scroll
+     to the board is measured from. */
+  .workspace[data-active-tab='review'][data-board='shown'] .workspace__board-shell {
+    animation: review-board-in 180ms var(--ease-out);
+  }
+
+  /* The board's controls on one row, so the question under the board is on
+     screen with it: four icon buttons, then the way out. */
+  .workspace[data-active-tab='review'] .workspace-rail__buttons {
+    grid-template-columns: repeat(4, minmax(44px, 1fr)) auto;
+  }
+
+  .workspace[data-active-tab='review'] .workspace-rail__buttons .button--ghost {
+    grid-column: auto;
+  }
+
+  .review-views {
+    align-items: center;
+  }
+
+  .review-views__board {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    margin-left: auto;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      color 120ms ease,
+      background-color 120ms ease,
+      transform 160ms var(--ease-out);
+  }
+
+  /* 44px to the finger, 36px to the eye. */
+  .review-views__board::before {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
+  }
+
+  .review-views__board[aria-expanded='true'] {
+    border-color: var(--accent);
+    color: var(--accent-text);
+  }
+
+  .review-views__board svg {
+    transition: transform 200ms var(--ease-out);
+  }
+
+  .review-views__board[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+
+  .review-views__board:active {
+    transform: scale(0.97);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .review-views__board:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+}
+
+@keyframes review-board-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace[data-active-tab='review'][data-board='shown'] .workspace__board-shell {
+    animation: none;
+  }
+
+  .review-views__board,
+  .review-views__board svg {
+    transition: none;
+  }
 }

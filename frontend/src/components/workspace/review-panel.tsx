@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 
 import { PageBoundary } from '@/components/ui/page-boundary'
 // Blunder Check, Habits and the week's scoresheet stay ordinary imports: the
@@ -29,6 +30,7 @@ import { useRepertoire } from '@/hooks/use-repertoire'
 import { useTheoryDeviations } from '@/hooks/use-theory'
 import { safeGetItem, safeSetItem } from '@/lib/storage'
 import { useAppStore } from '@/store/app-store'
+import { useReviewBoard } from '@/store/review-board'
 
 // Pages past Today load the first time they are opened: they were most of
 // the main bundle, and a page that is never opened never needed them.
@@ -210,7 +212,12 @@ function StatsSection({
   if (!stats) return <PanelSkeleton label="Loading your stats" rowHeight={90} rows={4} />
   return (
     <div className="stats-layout">
-      {isRefreshing ? <div className="refresh-badge">Updating</div> : null}
+      {/* A slot of its own, always there: floated over the corner the badge
+          covered the first card's label, and as a row that came and went it
+          moved the page. */}
+      <div className="stats-layout__status">
+        {isRefreshing ? <span className="refresh-badge">Updating</span> : null}
+      </div>
       <StatsOverview stats={stats} />
       <div className="stats-panel-grid">
         <ColorBreakdown stats={stats} />
@@ -412,6 +419,8 @@ export const ReviewPanel = memo(function ReviewPanel({
 }) {
   const scope = { username, color, timeClass }
   const courseSession = useTrainingStore((state) => state.session)
+  const boardOpen = useReviewBoard((state) => state.open)
+  const toggleBoard = useReviewBoard((state) => state.toggle)
   const [view, setView] = useState<ReviewView>(readStoredView)
   const [pageByView, setPageByView] = useState<Record<ReviewView, string>>(() => ({
     train: readStoredPage('train'),
@@ -455,6 +464,20 @@ export const ReviewPanel = memo(function ReviewPanel({
   const pages = PAGES.filter((page) => page.view === view)
   const active = pages.find((page) => page.id === pageByView[view]) ?? pages[0]
 
+  // A page picked by hand starts with the phone's board folded away; a page
+  // that drives the board brings it back as it mounts. Done here, before the
+  // render, rather than in an effect: the new page's own effects run first
+  // and an effect here would fold the board a trainer had just asked for.
+  function pickView(next: ReviewView) {
+    if (next !== view) useReviewBoard.getState().hide()
+    chooseView(next)
+  }
+
+  function pickPage(id: string) {
+    if (id !== active.id) useReviewBoard.getState().hide()
+    choosePage(view, id)
+  }
+
   return (
     <div className="theory-stack">
       <div className="review-views">
@@ -464,13 +487,26 @@ export const ReviewPanel = memo(function ReviewPanel({
               aria-pressed={view === item.key}
               className={`review-views__button${view === item.key ? ' review-views__button--active' : ''}`}
               key={item.key}
-              onClick={() => chooseView(item.key)}
+              onClick={() => pickView(item.key)}
               type="button"
             >
               {item.label}
             </button>
           ))}
         </div>
+        {/* Phone only (the stacked layout): the board is folded away until a
+            trainer needs it, and this brings it back or folds it by hand. */}
+        <button
+          aria-controls="workspace-board"
+          aria-expanded={boardOpen}
+          aria-label={boardOpen ? 'Hide the board' : 'Show the board'}
+          className="review-views__board"
+          onClick={toggleBoard}
+          type="button"
+        >
+          Board
+          <ChevronDown aria-hidden size={14} />
+        </button>
       </div>
 
       <div aria-label={`${view} pages`} className="review-pages" role="group">
@@ -479,7 +515,7 @@ export const ReviewPanel = memo(function ReviewPanel({
             aria-pressed={page.id === active.id}
             className={`review-pages__chip${page.id === active.id ? ' review-pages__chip--active' : ''}`}
             key={page.id}
-            onClick={() => choosePage(view, page.id)}
+            onClick={() => pickPage(page.id)}
             type="button"
           >
             {page.label}
