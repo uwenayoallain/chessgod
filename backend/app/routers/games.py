@@ -7,7 +7,6 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from itertools import islice
 from typing import Annotated
 
 import chess
@@ -21,11 +20,9 @@ from sqlalchemy import (
     cast,
     func,
     literal,
-    literal_column,
     null,
     or_,
     select,
-    tuple_,
     union_all,
 )
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
@@ -117,8 +114,6 @@ _EMPTY_QUEUE_REST_SECONDS = 300.0
 # served, because each request re-checks its pairs' depths, and one walk
 # replaces it behind the request instead of in front of it.
 _POOL_KEEP_SECONDS = 86_400.0
-# How many already-read pairs a page read leaves out in SQL (see read_page_pairs).
-_SEEN_PAIRS_IN_SQL = 4000
 # The one walk in progress per pool, so a second request for the same scope
 # joins it instead of walking the library again beside it.
 _pool_flights: dict[str, asyncio.Task[list["_DecisionPairTarget"]]] = {}
@@ -244,34 +239,6 @@ def _not_member_of(column, values, *, dialect: str):
     return column.not_in(values)
 
 
-def _pair_not_among(parent_column, child_column, pairs, *, dialect: str):
-    """`(parent, child)` is none of `pairs`, as an anti-join on PostgreSQL.
-
-    This was a row-wise NOT IN over up to 4,000 pairs: 8,000 bind parameters
-    and a filter the planner rebuilt for every count, measured at up to 116ms
-    of planning for a read that then ran in a few. Two arrays unnested side by
-    side are the same pairs behind one statement text and a hashed anti-join.
-    """
-
-    pairs = list(pairs)
-    if dialect == "postgresql":
-        seen = (
-            func.unnest(
-                literal([parent for parent, _ in pairs], type_=PG_ARRAY(parent_column.type)),
-                literal([child for _, child in pairs], type_=PG_ARRAY(child_column.type)),
-            )
-            .table_valued("parent_id", "child_id")
-            .render_derived(name="seen_pairs")
-        )
-        return ~(
-            select(literal_column("1"))
-            .select_from(seen)
-            .where(seen.c.parent_id == parent_column, seen.c.child_id == child_column)
-            .exists()
-        )
-    return tuple_(parent_column, child_column).not_in(pairs)
-
-
 def _pair_work(
     pair: _DecisionPairTarget,
     *,
@@ -310,10 +277,16 @@ def _pair_work(
     # while the pair stays ungradeable forever (see _is_storable_fen). The
     # storable side of a half-bad pair is still offered: its search stands on
     # its own in every other decision that reaches the position.
-    searchable = [
-        (pid, fen) for pid, fen in sides
-        if pid not in exact_position_ids and _is_storable_fen(fen)
-    ]
+    nonterminal = [(pid, fen) for pid, fen in sides if pid not in exact_position_ids]
+    observed = [depth_by_position.get(pid, 0) for pid, _ in nonterminal]
+    # Ignoring an invalid FEN can only remove work from an already satisfied
+    # pair. Skip board parsing for the completed bulk of a game page.
+    if all(observed):
+        target = min_depth if review_band else max([min_depth, *observed])
+        if all(abs(depth - target) <= MAX_PAIR_DEPTH_GAP for depth in observed):
+            return []
+
+    searchable = [(pid, fen) for pid, fen in nonterminal if _is_storable_fen(fen)]
     known = [depth_by_position[pid] for pid, _ in searchable if pid in depth_by_position]
     target = min_depth if review_band else max([min_depth, *known])
     work: list[tuple[str, int]] = []
@@ -857,20 +830,6 @@ class _QueueReader:
             select(PositionOutcome.position_id).where(PositionOutcome.position_id == position_id).exists(),
         )
 
-    def is_deep_outlier(self, position_id):
-        # A position searched deeper than the review band: someone studied it
-        # on the board. Its partner cannot be differenced against it at the
-        # review depth, so the pair is work even though both sides are
-        # "analyzed". Crawled positions never hit this, so the extra pairs this
-        # admits are bounded by how much the player has studied by hand.
-        return select(AnalysisResult.id).where(
-            AnalysisResult.position_id == position_id,
-            AnalysisResult.engine == ENGINE_NAME,
-            AnalysisResult.engine_version == ENGINE_VERSION,
-            AnalysisResult.depth > self.scope.min_depth + MAX_PAIR_DEPTH_GAP,
-            AnalysisResult.multipv_rank == 1,
-        ).exists()
-
     def coverage_statement(self):
         if self.dialect == "postgresql":
             # Keep this as an indexed read per scoped game. Without OFFSET 0,
@@ -944,25 +903,14 @@ class _QueueReader:
             "min_user_rating": self.scope.min_user_rating,
         }
 
-    async def read_page_pairs(
-        self,
-        game_ids: list[int],
-        per_phase: int,
-        remaining: int,
-        *,
-        seen_pairs: dict[tuple[int, int], None],
-    ):
-        """One read of a page: up to `per_phase` unseen decisions per phase."""
+    async def read_page_pairs(self, game_ids: list[int]):
+        """Read the decisions in a bounded game page, newest first."""
 
         child_gp, parent_gp = self.child_gp, self.parent_gp
         child_position, parent_position = self.child_position, self.parent_position
         phase = _board_phase(
             parent_position.fen, parent_position.non_pawn_material, child_gp.ply, dialect=self.dialect
         ).label("phase")
-        candidate_rank = func.row_number().over(
-            partition_by=phase,
-            order_by=(Game.played_at.desc(), Game.id.desc(), child_gp.ply.asc()),
-        ).label("phase_rank")
         conditions = [
             _member_of(Game.id, game_ids, dialect=self.dialect),
             child_gp.move_uci.is_not(None),
@@ -970,41 +918,20 @@ class _QueueReader:
                 and_(Game.user_color == "white", child_gp.ply % 2 == 1),
                 and_(Game.user_color == "black", child_gp.ply % 2 == 0),
             ),
-            or_(
-                ~self.is_resolved(parent_gp.position_id),
-                ~self.is_resolved(child_gp.position_id),
-                self.is_deep_outlier(parent_gp.position_id),
-                self.is_deep_outlier(child_gp.position_id),
-            ),
         ]
-        if seen_pairs and _SEEN_PAIRS_IN_SQL:
-            # A bounded batch of the earliest pairs seen, which are the ones
-            # that recur. Only an optimisation: a pair left out of it is
-            # skipped in Python, and the doubling window still ends the page.
-            conditions.append(
-                _pair_not_among(
-                    parent_position.id,
-                    child_position.id,
-                    islice(seen_pairs, _SEEN_PAIRS_IN_SQL),
-                    dialect=self.dialect,
-                )
-            )
-        # Excluded in the walk, not after it: filtering a finished pool left a
-        # small one empty whenever its newest pairs were the excluded ones.
         if self.scope.excluded_fens:
             excluded = self.scope.excluded_fens
             conditions.append(_not_member_of(parent_position.fen, excluded, dialect=self.dialect))
             conditions.append(_not_member_of(child_position.fen, excluded, dialect=self.dialect))
-        candidates = (
+        rows = await self.session.execute(
             select(
-                parent_position.id.label("parent_id"),
-                parent_position.fen.label("parent_fen"),
-                child_position.id.label("child_id"),
-                child_position.fen.label("child_fen"),
-                child_gp.ply.label("ply"),
-                child_gp.think_seconds.label("think_seconds"),
+                parent_position.id,
+                parent_position.fen,
+                child_position.id,
+                child_position.fen,
+                child_gp.ply,
+                child_gp.think_seconds,
                 phase,
-                candidate_rank,
             )
             .select_from(Game)
             .join(child_gp, child_gp.game_id == Game.id)
@@ -1018,22 +945,41 @@ class _QueueReader:
             .join(parent_position, parent_position.id == parent_gp.position_id)
             .join(child_position, child_position.id == child_gp.position_id)
             .where(*conditions)
-            .subquery()
-        )
-        rows = await self.session.execute(
-            select(
-                candidates.c.parent_id,
-                candidates.c.parent_fen,
-                candidates.c.child_id,
-                candidates.c.child_fen,
-                candidates.c.ply,
-                candidates.c.think_seconds,
-                candidates.c.phase,
-            )
-            .where(candidates.c.phase_rank <= per_phase)
-            .limit(remaining)
+            .order_by(Game.played_at.desc(), Game.id.desc(), child_gp.ply.asc())
         )
         return rows.all()
+
+    async def page_work(
+        self, game_ids: list[int], seen_pairs: set[tuple[int, int]]
+    ) -> tuple[dict[str, list[_DecisionPairTarget]], dict[int, int], set[int]]:
+        # Check each distinct decision once before allocating phase shares.
+        # At a minimum of 18, comparable depth-22 pairs used to fill the
+        # windows, forcing up to 11 reads of the same page. Once the SQL
+        # exclusion hit its cap, those reads could return the same pairs again.
+        candidates: dict[tuple[int, int], tuple[_DecisionPairTarget, str]] = {}
+        for parent_id, parent_fen, child_id, child_fen, ply, think_seconds, phase in (
+            await self.read_page_pairs(game_ids)
+        ):
+            key = (parent_id, child_id)
+            if key in seen_pairs or key in candidates:
+                continue
+            candidates[key] = (
+                _DecisionPairTarget(
+                    parent_position_id=parent_id,
+                    parent_fen=parent_fen,
+                    child_position_id=child_id,
+                    child_fen=child_fen,
+                    ply=ply,
+                    think_seconds=think_seconds,
+                ),
+                phase,
+            )
+        depths, exact = await self.load_depths([pair for pair, _ in candidates.values()])
+        by_phase: dict[str, list[_DecisionPairTarget]] = {phase: [] for phase in _PHASES}
+        for pair, phase in candidates.values():
+            if self.pair_work(pair, depths, exact):
+                by_phase[phase].append(pair)
+        return by_phase, depths, exact
 
     async def load_depths(
         self,
@@ -1104,18 +1050,13 @@ class _QueueReader:
         target: int,
         era_filters: list,
         recent_pairs: list[_DecisionPairTarget],
-        seen_pairs: dict[tuple[int, int], None],
+        seen_pairs: set[tuple[int, int]],
     ) -> None:
         """Walk games newest-first inside one era, adding the work they need."""
 
         game_cursor: tuple[datetime, int] | None = None
-        # Grows only if a page fails to fill the target. The pair query joins
-        # every decision in the page and sorts the lot to keep the best ~96, so
-        # its cost tracks the page size almost exactly: measured at 55.7ms for
-        # 250 games, 12.7ms for 50, 7.6ms for 25. A fixed large page paid for
-        # ten thousand candidate rows to use ninety-six. A fixed small one would
-        # page repeatedly once most positions are analysed and each game yields
-        # little work, so start small and double until the page earns its size.
+        # Start with a small page and grow when work is sparse, so a short
+        # walk need not read hundreds of games to fill its target.
         chunk = _GAME_CHUNK_START
         while True:
             page_query = select(Game.id, Game.played_at).where(*self.filters, *era_filters)
@@ -1132,74 +1073,17 @@ class _QueueReader:
                 break
             game_ids = [int(game_id) for game_id, _ in game_page]
             game_cursor = (game_page[-1].played_at, int(game_page[-1].id))
-            # Each phase gets its own share of the page instead of the first N
-            # rows in ply order, which is the opening and early middlegame of
-            # the newest game or two. Measured before this: with 26,663 endgame
-            # decisions still needing work, 17% of everything outstanding, a
-            # 24-position batch surfaced one. A phase with nothing to offer
-            # simply contributes nothing; the others keep their shares, and
-            # `_phase_balanced_pair_fens` still does the final rotation over
-            # whatever arrives.
-            #
-            # A page is read until it stops yielding, not once. Rows the walk
-            # cannot use -- an already-comparable deep pair, or a decision
-            # already taken from a newer game -- still occupy their phase's
-            # share of a read, and they rank first: the player's main-line
-            # openings recur in every game and are searched to 34 on both sides.
-            # Read once, those took the opening's whole share of every page and
-            # the work behind them was never looked at; measured on the live
-            # library, a walk aiming for 200 pairs came back holding 11, all of
-            # them positions the crawler had timed out on and excluded, so a
-            # one-engine crawl got nothing at all for thirty hours. Each read
-            # now leaves out every pair already seen, so it can only return
-            # new rows, and the page is re-read only when a phase filled its
-            # share -- a read that came back short has nothing left behind it.
-            # A read costs about the same whatever it returns -- the query ranks
-            # the whole page either way -- so each re-read of a page asks for
-            # twice as much as the last rather than paying for many small ones.
-            window = 1
-            while True:
-                remaining = max(0, target - len(recent_pairs))
-                per_phase = max(1, -(-remaining // len(_PHASES))) * window
-                read_limit = remaining * window
-                page_rows = await self.read_page_pairs(
-                    game_ids, per_phase, read_limit, seen_pairs=seen_pairs
-                )
-                page_pairs = [
-                    _DecisionPairTarget(
-                        parent_position_id=int(parent_id),
-                        parent_fen=parent_fen,
-                        child_position_id=int(child_id),
-                        child_fen=child_fen,
-                        ply=int(ply),
-                        think_seconds=None if think_seconds is None else float(think_seconds),
-                    )
-                    for parent_id, parent_fen, child_id, child_fen, ply, think_seconds, _
-                    in page_rows
-                ]
-                # The SQL counts a side searched past the review band as work
-                # even when its partner was searched just as deep; one small
-                # depth lookup per read drops those here, because every exact
-                # SQL form of the check measured slower (see CLAUDE.md).
-                page_depths, page_exact = await self.load_depths(page_pairs)
-                for pair in page_pairs:
-                    key = (pair.parent_position_id, pair.child_position_id)
-                    if key in seen_pairs:
-                        continue
-                    seen_pairs[key] = None
-                    if len(recent_pairs) < target and self.pair_work(pair, page_depths, page_exact):
-                        recent_pairs.append(pair)
-                if len(recent_pairs) >= target:
-                    break
-                per_phase_counts: dict[str, int] = {}
-                for *_, row_phase in page_rows:
-                    per_phase_counts[row_phase] = per_phase_counts.get(row_phase, 0) + 1
-                filled_a_share = len(page_rows) >= read_limit or any(
-                    count >= per_phase for count in per_phase_counts.values()
-                )
-                if not filled_a_share:
-                    break
-                window *= 2
+            by_phase, _, _ = await self.page_work(game_ids, seen_pairs)
+            # Give each phase a share before filling unused slots from other
+            # phases. Preserve recency in each phase, including on overflow.
+            remaining = target - len(recent_pairs)
+            per_phase = -(-remaining // len(_PHASES))
+            page_pairs = [pair for pairs in by_phase.values() for pair in pairs[:per_phase]]
+            if len(page_pairs) < remaining:
+                page_pairs.extend(pair for pairs in by_phase.values() for pair in pairs[per_phase:])
+            taken = page_pairs[:remaining]
+            recent_pairs.extend(taken)
+            seen_pairs.update((pair.parent_position_id, pair.child_position_id) for pair in taken)
             if len(recent_pairs) >= target or len(game_page) < chunk:
                 break
             # The page was full and still short of the target, so the next one
@@ -1229,13 +1113,9 @@ class _QueueReader:
 
         pair_target = self.scope.pair_target
         recent_pairs: list[_DecisionPairTarget] = []
-        # Every (parent, child) the walk has read, kept or not. A decision counts
-        # once however many games it occurred in -- openings repeat, and counting
-        # instances filled the target with copies of the newest few pairs -- and a
-        # pair already judged is left out of every later read, which is what lets a
-        # page be re-read without handing back the rows it has already given.
-        # A dict for its order: the earliest pairs seen are the ones that recur.
-        seen_pairs: dict[tuple[int, int], None] = {}
+        # A decision counts once across games and eras. Track the pairs
+        # actually taken so a page's overflow is still eligible in later eras.
+        seen_pairs: set[tuple[int, int]] = set()
         bounds = (await self.session.execute(
             select(func.min(Game.played_at), func.max(Game.played_at)).where(*self.filters)
         )).one()
@@ -1491,17 +1371,8 @@ async def unanalyzed_fens(
         if fresh_ids:
             # Nothing counts as seen here: the pool's walk has read the newest
             # games' pairs too, and this read must not skip them for that.
-            fresh_rows = await reader.read_page_pairs(
-                fresh_ids, limit, limit * len(_PHASES), seen_pairs={}
-            )
-            fresh_pairs = [
-                _DecisionPairTarget(
-                    parent_position_id=int(parent_id), parent_fen=parent_fen,
-                    child_position_id=int(child_id), child_fen=child_fen, ply=int(ply),
-                )
-                for parent_id, parent_fen, child_id, child_fen, ply, _think, _phase in fresh_rows
-            ]
-            fresh_depths, fresh_exact = await reader.load_depths(fresh_pairs)
+            fresh_by_phase, fresh_depths, fresh_exact = await reader.page_work(fresh_ids, set())
+            fresh_pairs = [pair for pairs in fresh_by_phase.values() for pair in pairs[:limit]]
             for pair in sorted(fresh_pairs, key=lambda item: item.ply):
                 work = reader.pair_work(pair, fresh_depths, fresh_exact)
                 if not work or len(fresh_fens) + len(work) > limit:

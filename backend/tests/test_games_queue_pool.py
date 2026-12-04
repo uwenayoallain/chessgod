@@ -29,7 +29,6 @@ from app.routers.games import (
     _is_storable_fen,
     _member_of,
     _not_member_of,
-    _pair_not_among,
     _QueueReader,
     _QueueScope,
     unanalyzed_fens,
@@ -511,20 +510,6 @@ async def test_depth_and_finished_games_come_back_in_one_read(library) -> None:
 
 def _postgres(clause) -> str:
     return str(clause.compile(dialect=postgresql.dialect()))
-
-
-def test_seen_pairs_are_one_anti_join_whatever_their_number() -> None:
-    # A row-wise NOT IN was two bind parameters a pair and a statement the
-    # planner had never seen for every count: up to 116ms of planning.
-    few = _pair_not_among(GamePosition.position_id, Position.id, [(1, 2)], dialect="postgresql")
-    many = _pair_not_among(
-        GamePosition.position_id, Position.id,
-        [(index, index + 1) for index in range(4000)], dialect="postgresql",
-    )
-    assert _postgres(few) == _postgres(many)
-    assert "NOT IN" not in _postgres(many)
-    assert "unnest(" in _postgres(many) and "NOT (EXISTS" in _postgres(many)
-    assert len(many.compile(dialect=postgresql.dialect()).params) == 2
 
 
 def test_lists_of_values_are_one_array_parameter_on_postgres() -> None:

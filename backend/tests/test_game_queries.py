@@ -1174,7 +1174,7 @@ async def test_unanalyzed_fens_reuses_its_pool_and_skips_what_was_analyzed_since
 
         def count_pair_queries(conn, cursor, statement, parameters, context, executemany):
             nonlocal pair_queries
-            if "phase_rank" in statement:
+            if " AS phase" in statement:
                 pair_queries += 1
 
         event.listen(engine.sync_engine, "before_cursor_execute", count_pair_queries)
@@ -1233,53 +1233,52 @@ async def _queue_library(decisions, *, depths):
 
 @pytest.mark.usefixtures("symbolic_queue_fens")
 @pytest.mark.asyncio
-# The SQL exclusion of already-read pairs is an optimisation with a cap; the
-# answer must not depend on it.
-@pytest.mark.parametrize("sql_cap", [4000, 1, 0])
-async def test_already_comparable_deep_pairs_do_not_use_up_a_pages_share(monkeypatch, sql_cap) -> None:
-    monkeypatch.setattr(games_router, "_SEEN_PAIRS_IN_SQL", sql_cap)
-    """The player's main-line openings are searched to 34 on both sides.
-
-    The SQL admits them as work (a side past the review band) and Python drops
-    them, but they were ranked first in the page, so they took the opening's
-    whole share and the real work behind them in the same page was never read.
-    Measured on the live library: a 200-pair walk came back holding 11 pairs.
-    """
-
+@pytest.mark.parametrize("completed_depth", [22, 34])
+async def test_already_comparable_deep_pairs_do_not_use_up_a_pages_share(monkeypatch, completed_depth) -> None:
+    """Read through completed decisions in one page query."""
     monkeypatch.setattr(games_router, "_MIN_RECENT_DECISIONS", 3)
     monkeypatch.setattr(games_router, "_RECENT_DECISION_OVERFETCH", 1)
     engine, session_factory = await _queue_library(
         [(1, 1, [(0, "start"), (1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e")])],
-        # start/a and b/c are comparable at 34: phantoms. d/e is real work, e
-        # needs 34 to match its parent.
-        depths={"start": 34, "a": 34, "b": 34, "c": 34, "d": 34, "e": 22},
+        depths=dict.fromkeys(("start", "a", "b", "c"), completed_depth) | {"d": 34, "e": 22},
     )
+    pair_queries = []
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def record_pair_reads(conn, cursor, statement, parameters, context, executemany):
+        if " AS phase" in statement:
+            pair_queries.append(statement)
+
     async with session_factory() as session:
         payload = await unanalyzed_fens(username="tester", color="both", time_class=None,
-                                        min_depth=22, limit=1, session=session)
+                                        min_depth=18, limit=1, session=session)
     assert payload["fens"] == ["e"]
     assert payload["fen_depths"] == {"e": 34}
+    assert len(pair_queries) == 1
     await engine.dispose()
 
 
 @pytest.mark.usefixtures("symbolic_queue_fens")
 @pytest.mark.asyncio
-# The SQL exclusion of already-read pairs is an optimisation with a cap; the
-# answer must not depend on it.
-@pytest.mark.parametrize("sql_cap", [4000, 1, 0])
-async def test_a_decision_repeated_across_games_counts_once_toward_the_walk(monkeypatch, sql_cap) -> None:
-    monkeypatch.setattr(games_router, "_SEEN_PAIRS_IN_SQL", sql_cap)
+@pytest.mark.parametrize(("chunk_size", "played_days"), [
+    (1, (3, 2, 1)),
+    (1, (1, 1, 1)),
+    (32, (1, 1, 1)),
+])
+async def test_a_decision_repeated_across_games_counts_once_toward_the_walk(
+    monkeypatch, chunk_size, played_days
+) -> None:
     """Openings repeat. The same unfinished pair in the newest games filled the
     walk's target with copies of itself, so everything older went unseen."""
 
     monkeypatch.setattr(games_router, "_MIN_RECENT_DECISIONS", 2)
     monkeypatch.setattr(games_router, "_RECENT_DECISION_OVERFETCH", 1)
-    monkeypatch.setattr(games_router, "_GAME_CHUNK_START", 1)
+    monkeypatch.setattr(games_router, "_GAME_CHUNK_START", chunk_size)
     engine, session_factory = await _queue_library(
         [
-            (3, 3, [(0, "p"), (1, "c")]),
-            (2, 2, [(0, "p"), (1, "c")]),
-            (1, 1, [(0, "q"), (1, "d")]),
+            (3, played_days[0], [(0, "p"), (1, "c")]),
+            (2, played_days[1], [(0, "p"), (1, "c")]),
+            (1, played_days[2], [(0, "q"), (1, "d")]),
         ],
         depths={"p": 30, "c": 22, "q": 30, "d": 22},
     )
