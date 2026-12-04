@@ -25,7 +25,9 @@ describe('boardDriven', () => {
   })
 
   it('does not count clearing arrows, a hint or a finished question', () => {
-    expect(boardDriven({ ...base, trainerArrows: [{}] }, { ...base, trainerArrows: [] })).toBe(false)
+    expect(boardDriven({ ...base, trainerArrows: [{}] }, { ...base, trainerArrows: [] })).toBe(
+      false,
+    )
     expect(boardDriven({ ...base, hintSquare: 'e4' }, base)).toBe(false)
     expect(boardDriven({ ...base, drillSolving: true }, base)).toBe(false)
     expect(boardDriven(base, { ...base })).toBe(false)
