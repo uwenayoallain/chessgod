@@ -164,13 +164,16 @@ export function medalSvg(
   const arcLength = 2 * Math.PI * 30.5
   const arc =
     !earned && share > 0
-      ? `<circle cx="32" cy="32" r="30.5" fill="none" stroke="${GOLD}" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(arcLength * share).toFixed(1)} ${arcLength.toFixed(1)}" transform="rotate(-90 32 32)"/>`
+      ? `<circle cx="32" cy="32" r="30.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="${(arcLength * share).toFixed(1)} ${arcLength.toFixed(1)}" transform="rotate(-90 32 32)"/>`
       : ''
   const pips = Array.from({ length: tier }, (_, index) => {
     const x = 32 + (index - (tier - 1) / 2) * 7
     return `<path d="M${x} 55.5 L${x + 2.6} 58.1 L${x} 60.7 L${x - 2.6} 58.1 Z" fill="${GOLD}" stroke="${INK}" stroke-width="1"/>`
   }).join('')
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="tr-rim-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${rimTop}"/><stop offset="1" stop-color="${rimBottom}"/></linearGradient><radialGradient id="tr-face-${id}" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="${faceTop}"/><stop offset="1" stop-color="${faceBottom}"/></radialGradient></defs><circle cx="32" cy="32" r="29" fill="url(#tr-rim-${id})" stroke="${INK}" stroke-width="1.5"/><circle cx="32" cy="32" r="23.5" fill="url(#tr-face-${id})" stroke="${INK}" stroke-width="1.2"/><path d="M14 24 A19 19 0 0 1 40 13.5" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2.2" stroke-linecap="round"/><g transform="translate(13.1 12.6) scale(0.84)"${earned ? '' : ' opacity="0.55"'}>${EMBLEMS[name]}</g>${pips}${arc}</svg>`
+  // The arc sits outside the rim, on the page, so it takes the theme's gold
+  // (`.medallion svg { color: var(--reward) }`): #f7d16b is 1.47:1 on white.
+  // The color attribute keeps it gold when the SVG is rasterised on its own.
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true" color="${GOLD}"><defs><linearGradient id="tr-rim-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${rimTop}"/><stop offset="1" stop-color="${rimBottom}"/></linearGradient><radialGradient id="tr-face-${id}" cx="0.4" cy="0.32" r="0.75"><stop offset="0" stop-color="${faceTop}"/><stop offset="1" stop-color="${faceBottom}"/></radialGradient></defs><circle cx="32" cy="32" r="29" fill="url(#tr-rim-${id})" stroke="${INK}" stroke-width="1.5"/><circle cx="32" cy="32" r="23.5" fill="url(#tr-face-${id})" stroke="${INK}" stroke-width="1.2"/><path d="M14 24 A19 19 0 0 1 40 13.5" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2.2" stroke-linecap="round"/><g transform="translate(13.1 12.6) scale(0.84)"${earned ? '' : ' opacity="0.55"'}>${EMBLEMS[name]}</g>${pips}${arc}</svg>`
 }
 
 const TITLE_EMBLEMS: Record<string, EmblemName> = {

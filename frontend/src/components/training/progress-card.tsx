@@ -5,6 +5,7 @@ import { PanelError } from '@/components/ui/panel-error'
 import { PanelSkeleton } from '@/components/ui/panel-skeleton'
 import { api } from '@/lib/api'
 import { formatGameDate } from '@/lib/format-date'
+import { tickAnchor, tickIndexes, tickLabel } from '@/lib/training/chart-ticks'
 import {
   delta,
   describeProgress,
@@ -13,44 +14,24 @@ import {
   rollingBigErrors,
 } from '@/lib/training/progress-report'
 import type { TrainingProgress } from '@/lib/training/types'
+import { plural } from '@/lib/plural'
 
 const WIDTH = 320
-const HEIGHT = 86
+const HEIGHT = 72
 const PAD = 6
-/* Room under the curve for the date ticks. */
-const AXIS = 14
-
-/** "12 Oct", with the year once the games span more than one. */
-function tickLabel(iso: string, withYear: boolean) {
-  const date = new Date(iso)
-  return date.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    ...(withYear ? { year: '2-digit' } : {}),
-  })
-}
-
-/** Which points carry a date tick: first, last, and about every quarter between. */
-function tickIndexes(count: number): number[] {
-  if (count < 2) return [0]
-  const ticks = new Set([0, count - 1])
-  const slots = count >= 16 ? 3 : count >= 6 ? 1 : 0
-  for (let slot = 1; slot <= slots; slot += 1) {
-    ticks.add(Math.round(((count - 1) * slot) / (slots + 1)))
-  }
-  return [...ticks].sort((a, b) => a - b)
-}
 
 /**
  * Big mistakes a game, as a ten-game rolling mean, oldest on the left. One
- * series, one axis; each game is a hover target that names it.
+ * series, one axis; each game is a hover target that names it. The text sits
+ * in HTML beside the SVG rather than inside it: the SVG scales with the
+ * column, and in the 295px sidebar its 8.5px labels rendered at under 8px.
  */
 function Trend({ progress }: { progress: TrainingProgress }) {
   const points = rollingBigErrors(progress.games)
   if (points.length < 2) return null
   const max = Math.max(...points.map((point) => point.value), 1)
   const x = (index: number) => PAD + (index / (points.length - 1)) * (WIDTH - PAD * 2)
-  const floor = HEIGHT - PAD - AXIS
+  const floor = HEIGHT - PAD
   const y = (value: number) => floor - (value / max) * (floor - PAD)
   const path = points
     .map(
@@ -65,68 +46,93 @@ function Trend({ progress }: { progress: TrainingProgress }) {
   const first = points[0].game.played_at
   const withYear = first.slice(0, 4) !== last.game.played_at.slice(0, 4)
   const ticks = tickIndexes(points.length)
+  const left = (index: number) => `${(x(index) / WIDTH) * 100}%`
+  const top = (value: number) => `${(y(value) / HEIGHT) * 100}%`
+  const markerRight = trainingIndex > 0 && x(trainingIndex) > WIDTH * 0.7
   return (
     <figure className="progress-trend">
-      <svg
-        aria-label={`Big mistakes a game over your last ${points.length} measured games, as a ten-game average. Now ${last.value.toFixed(1)}.`}
-        role="img"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      >
-        <line className="progress-trend__base" x1={PAD} x2={WIDTH - PAD} y1={floor} y2={floor} />
-        {/* When each game was played: the curve is games in order, not time,
-            so the dates say whether this is a week or a year. */}
-        {ticks.map((index) => (
-          <text
-            className="progress-trend__tick"
-            key={index}
-            textAnchor={index === 0 ? 'start' : index === points.length - 1 ? 'end' : 'middle'}
-            x={x(index)}
-            y={HEIGHT - 2}
+      <div className="progress-trend__plot">
+        {/* Two hairlines, 0 and the highest average, give the curve a scale. */}
+        <div aria-hidden="true" className="progress-trend__axis">
+          <span style={{ top: top(max) }}>{max.toFixed(1)}</span>
+          <span style={{ top: top(0) }}>0</span>
+        </div>
+        <div className="progress-trend__chart">
+          <svg
+            aria-label={`Big mistakes a game over your last ${points.length} measured games, as a ten-game average. Now ${last.value.toFixed(1)}.`}
+            role="img"
+            viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
           >
-            {tickLabel(points[index].game.played_at, withYear)}
-          </text>
-        ))}
-        {trainingIndex > 0 ? (
-          <>
             <line
-              className="progress-trend__marker"
-              x1={x(trainingIndex)}
-              x2={x(trainingIndex)}
-              y1={PAD}
+              className="progress-trend__gridline"
+              x1={PAD}
+              x2={WIDTH - PAD}
+              y1={y(max)}
+              y2={y(max)}
+            />
+            <line
+              className="progress-trend__base"
+              x1={PAD}
+              x2={WIDTH - PAD}
+              y1={floor}
               y2={floor}
             />
-            <text
+            {trainingIndex > 0 ? (
+              <line
+                className="progress-trend__marker"
+                x1={x(trainingIndex)}
+                x2={x(trainingIndex)}
+                y1={PAD}
+                y2={floor}
+              />
+            ) : null}
+            <path className="progress-trend__line" d={path} />
+            <circle
+              className="progress-trend__dot"
+              cx={x(points.length - 1)}
+              cy={y(last.value)}
+              r={4}
+            />
+            {points.map((point, index) => (
+              <rect
+                className="progress-trend__hit"
+                height={HEIGHT}
+                key={point.game.game_id}
+                width={step}
+                x={x(index) - step / 2}
+                y={0}
+              >
+                <title>
+                  {`${formatGameDate(point.game.played_at)} · ${plural(point.game.big_errors, 'big mistake')} (${point.game.result}) · average ${point.value.toFixed(1)}`}
+                </title>
+              </rect>
+            ))}
+          </svg>
+          {trainingIndex > 0 ? (
+            <span
+              aria-hidden="true"
               className="progress-trend__marker-label"
-              textAnchor={x(trainingIndex) > WIDTH * 0.7 ? 'end' : 'start'}
-              x={x(trainingIndex) + (x(trainingIndex) > WIDTH * 0.7 ? -3 : 3)}
-              y={PAD + 7}
+              data-anchor={markerRight ? 'end' : 'start'}
+              style={{ left: left(trainingIndex) }}
             >
               Training began {tickLabel(progress.training_since!, withYear)}
-            </text>
-          </>
-        ) : null}
-        <path className="progress-trend__line" d={path} />
-        <circle
-          className="progress-trend__dot"
-          cx={x(points.length - 1)}
-          cy={y(last.value)}
-          r={4}
-        />
-        {points.map((point, index) => (
-          <rect
-            className="progress-trend__hit"
-            height={HEIGHT}
-            key={point.game.game_id}
-            width={step}
-            x={x(index) - step / 2}
-            y={0}
-          >
-            <title>
-              {`${formatGameDate(point.game.played_at)} · ${point.game.big_errors} big mistakes (${point.game.result}) · average ${point.value.toFixed(1)}`}
-            </title>
-          </rect>
-        ))}
-      </svg>
+            </span>
+          ) : null}
+        </div>
+        {/* When each game was played: the curve is games in order, not time,
+            so the dates say whether this is a week or a year. */}
+        <div aria-hidden="true" className="progress-trend__ticks">
+          {ticks.map((index) => (
+            <span
+              data-anchor={tickAnchor(index, points.length)}
+              key={index}
+              style={{ left: left(index) }}
+            >
+              {tickLabel(points[index].game.played_at, withYear)}
+            </span>
+          ))}
+        </div>
+      </div>
       <figcaption className="muted progress-trend__caption">
         <span>
           Big mistakes a game, 10-game average · {tickLabel(first, withYear)} to{' '}
@@ -190,7 +196,8 @@ export function ProgressCard({ username }: { username: string }) {
               previous?.worse_after_opening.black != null
                 ? previous.worse_after_opening.black * 100
                 : null,
-              { lowerIsBetter: true, digits: 0 },
+              // A change in a share is in percentage points, and says so.
+              { lowerIsBetter: true, digits: 0, unit: ' pts' },
             )}
             label="Black: worse after move 10"
             value={percent(recent.worse_after_opening.black)}

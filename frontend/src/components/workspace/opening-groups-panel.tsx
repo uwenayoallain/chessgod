@@ -7,6 +7,7 @@ import { PanelSkeleton } from '@/components/ui/panel-skeleton'
 import { useOpeningGroups } from '@/hooks/use-workspace-data'
 import type { OpeningSelection } from '@/hooks/use-board-workspace'
 import { formatGameDate } from '@/lib/format-date'
+import { plural } from '@/lib/plural'
 
 export const OpeningGroupsPanel = memo(function OpeningGroupsPanel({
   username,
@@ -60,8 +61,17 @@ export const OpeningGroupsPanel = memo(function OpeningGroupsPanel({
     <Card>
       {/* The Library header's "Openings" toggle already names this view. */}
       <CardHeader>
+        {/* "0 openings" while loading was a false fact; a fixed-width slot
+            holds the count's place until it is known. */}
         <span className="muted">
-          {(data?.total ?? 0).toLocaleString()} openings, most played first
+          {data ? (
+            `${plural(data.total, 'opening')}, most played first`
+          ) : (
+            <>
+              <span aria-hidden="true" className="count-slot skeleton" /> openings, most played
+              first
+            </>
+          )}
         </span>
         <div className="panel-header__meta">
           {isRefreshing || isLoadingPreview ? (
@@ -143,11 +153,13 @@ export const OpeningGroupsPanel = memo(function OpeningGroupsPanel({
                 {opening.eco ? <span className="badge">{opening.eco}</span> : null}
               </div>
               <div className="workspace-list__meta">
-                <span>{opening.game_count.toLocaleString()} games</span>
+                <span>{plural(opening.game_count, 'game')}</span>
                 <span
                   className={`opening-winrate-badge ${winRate >= 50 ? 'opening-winrate-badge--positive' : ''}`}
                 >
-                  {winRate}% win ({opening.wins}W·{opening.draws}D·{opening.losses}L)
+                  {winRate}% win ({opening.wins.toLocaleString()}W·{opening.draws.toLocaleString()}
+                  D·
+                  {opening.losses.toLocaleString()}L)
                 </span>
                 <span className="workspace-list__date">
                   {formatGameDate(opening.latest_played_at)}
@@ -155,7 +167,7 @@ export const OpeningGroupsPanel = memo(function OpeningGroupsPanel({
               </div>
               <div
                 className="score-distribution-bar"
-                title={`${opening.wins}W · ${opening.draws}D · ${opening.losses}L`}
+                title={`${opening.wins.toLocaleString()}W · ${opening.draws.toLocaleString()}D · ${opening.losses.toLocaleString()}L`}
               >
                 <div
                   className="score-distribution-bar__segment score-distribution-bar__segment--win"
@@ -184,7 +196,7 @@ export const OpeningGroupsPanel = memo(function OpeningGroupsPanel({
             Previous
           </Button>
           <span className="muted">
-            Page {page} of {totalPages}
+            Page {page.toLocaleString()} of {totalPages.toLocaleString()}
           </span>
           <Button
             disabled={page >= totalPages}

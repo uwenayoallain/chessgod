@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { revealSection } from '@/components/ui/collapsible-section'
 import { ExplorePanel } from '@/components/workspace/explore-panel'
 import { ReviewPanel } from '@/components/workspace/review-panel'
+import { useResizeHandle } from '@/hooks/use-resize-handle'
 import { useBoardWorkspace } from '@/hooks/use-board-workspace'
 import { useAutoAnalysis } from '@/hooks/use-engine'
 import { useEngineEvalSync } from '@/hooks/use-engine-eval-sync'
@@ -245,7 +246,6 @@ function Workspace({ username }: { username: string }) {
   const [sidebarWidth, setSidebarWidth] = useState(initialLayout.sidebarWidth)
   const [railWidth, setRailWidth] = useState(initialLayout.railWidth)
   const workspaceRef = useRef<HTMLDivElement>(null)
-  const isResizing = useRef(false)
 
   useEffect(() => {
     writeDashboardLayout(getDashboardLayoutStorage(), {
@@ -256,57 +256,28 @@ function Workspace({ username }: { username: string }) {
     })
   }, [activeTab, railWidth, sidebarCollapsed, sidebarWidth])
 
-  const handleRailResizeStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    isResizing.current = true
-    let lastX = e.clientX
-
-    function onMouseMove(ev: MouseEvent) {
-      if (!isResizing.current) return
-      const delta = ev.clientX - lastX
-      lastX = ev.clientX
-      setRailWidth((prev) => Math.min(RAIL_MAX, Math.max(RAIL_MIN, prev - delta)))
-    }
-
-    function onMouseUp() {
-      isResizing.current = false
-      document.removeEventListener('mousemove', onMouseMove)
-      document.removeEventListener('mouseup', onMouseUp)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
-
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-    document.addEventListener('mousemove', onMouseMove)
-    document.addEventListener('mouseup', onMouseUp)
-  }, [])
-
-  const handleSidebarResizeStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    isResizing.current = true
-    let lastX = e.clientX
-
-    function onMouseMove(ev: MouseEvent) {
-      if (!isResizing.current) return
-      const delta = ev.clientX - lastX
-      lastX = ev.clientX
-      setSidebarWidth((prev) => Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, prev - delta)))
-    }
-
-    function onMouseUp() {
-      isResizing.current = false
-      document.removeEventListener('mousemove', onMouseMove)
-      document.removeEventListener('mouseup', onMouseUp)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
-
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-    document.addEventListener('mousemove', onMouseMove)
-    document.addEventListener('mouseup', onMouseUp)
-  }, [])
+  // Pointer events cover mouse, touch and pen alike; the width is written to
+  // the CSS variable while dragging and committed to state on release, so a
+  // drag no longer re-renders the whole workspace on every move.
+  const railHandle = useResizeHandle({
+    container: workspaceRef,
+    cssVar: '--rail-width',
+    value: Math.max(RAIL_MIN, railWidth),
+    min: RAIL_MIN,
+    max: RAIL_MAX,
+    label: 'Resize the move list',
+    onCommit: setRailWidth,
+  })
+  const sidebarHandle = useResizeHandle({
+    container: workspaceRef,
+    cssVar: '--sidebar-width',
+    value: Math.max(SIDEBAR_MIN, sidebarWidth),
+    min: SIDEBAR_MIN,
+    max: SIDEBAR_MAX,
+    label: 'Resize the sidebar',
+    disabled: sidebarCollapsed,
+    onCommit: setSidebarWidth,
+  })
 
   const loadedContextLabel = workspace.activeGame
     ? 'Clear game'
@@ -446,7 +417,7 @@ function Workspace({ username }: { username: string }) {
               username={username}
             />
           </div>
-          <div className="resize-handle" onMouseDown={handleRailResizeStart} />
+          <div className="resize-handle" {...railHandle} />
           <Rail
             loadedContextLabel={loadedContextLabel}
             onClearLoadedContext={resetBoard}
@@ -454,7 +425,7 @@ function Workspace({ username }: { username: string }) {
             showTimeClassFilter
           />
         </div>
-        <div className="resize-handle" onMouseDown={handleSidebarResizeStart} />
+        <div className="resize-handle" {...sidebarHandle} />
         <WorkspaceTabs
           activeTab={activeTab}
           collapsed={sidebarCollapsed}

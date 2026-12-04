@@ -5,6 +5,7 @@ import { PanelSkeleton } from '@/components/ui/panel-skeleton'
 import { MoveRow } from '@/components/tree/move-row'
 import { StatsBar } from '@/components/tree/stats-bar'
 import { useOpeningTree } from '@/hooks/use-opening-tree'
+import { plural } from '@/lib/plural'
 import { useAppStore } from '@/store/app-store'
 
 export function MoveTreePanel() {
@@ -24,40 +25,45 @@ export function MoveTreePanel() {
         <h2>Your games from here</h2>
         <div className="panel-header__meta">
           {isRefreshing ? <span className="refresh-badge">Updating</span> : null}
-          <span className="muted">{(data?.total_games ?? 0).toLocaleString()} games</span>
+          <span className="muted">{plural(data?.total_games ?? 0, 'game')}</span>
         </div>
       </CardHeader>
       <CardBody className="column">
-        {data && data.total_games > 0 ? (
-          <div style={{ marginBottom: 16 }}>
+        {/* The bar's slot is always there, so it arriving (or the position
+            having no games) never moves the rows below it. */}
+        <div className="move-tree__stats">
+          {data && data.total_games > 0 ? (
             <StatsBar whiteWins={data.white_wins} draws={data.draws} blackWins={data.black_wins} />
-          </div>
-        ) : null}
+          ) : null}
+        </div>
 
-        {/* Sized like the move list it becomes: three short bars stood in for
-            what turns into a dozen rows, and everything below jumped. */}
-        {isLoading ? (
-          <PanelSkeleton label="Loading moves from this position" rowHeight={56} rows={8} />
-        ) : null}
-
-        {error ? <PanelError error={error} what="your games from this position" /> : null}
-
-        {!isLoading && !error && data?.moves?.length === 0 ? (
-          <EmptyState
-            title="No games from this position"
-            message="You have not reached this position before."
-          />
-        ) : null}
-
-        {data?.moves?.map((move) => (
-          <MoveRow
-            key={`${move.uci}-${move.resulting_fen}`}
-            move={move}
-            onSelect={(selected) =>
-              pushPosition(selected.resulting_fen, selected.san, selected.uci)
-            }
-          />
-        ))}
+        {/* One reserved box for every state: skeleton, error, empty and the
+            list, which scrolls inside it. The number of moves from a position
+            is anywhere from none to thirty, and the box must not care. */}
+        <div className="panel-region move-tree__region">
+          {isLoading ? (
+            <PanelSkeleton label="Loading moves from this position" rowHeight={56} rows={6} />
+          ) : error ? (
+            <PanelError error={error} what="your games from this position" />
+          ) : data?.moves?.length === 0 ? (
+            <EmptyState
+              title="No games from this position"
+              message="You have not reached this position before."
+            />
+          ) : (
+            <div className="table-scroll--fill">
+              {data?.moves?.map((move) => (
+                <MoveRow
+                  key={`${move.uci}-${move.resulting_fen}`}
+                  move={move}
+                  onSelect={(selected) =>
+                    pushPosition(selected.resulting_fen, selected.san, selected.uci)
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </CardBody>
     </Card>
   )

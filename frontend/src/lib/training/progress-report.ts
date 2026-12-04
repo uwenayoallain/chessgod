@@ -61,13 +61,17 @@ export function describeSinceTraining(progress: TrainingProgress): string | null
 export function delta(
   now: number | null | undefined,
   before: number | null | undefined,
-  { lowerIsBetter, digits = 1 }: { lowerIsBetter: boolean; digits?: number },
+  {
+    lowerIsBetter,
+    digits = 1,
+    unit = '',
+  }: { lowerIsBetter: boolean; digits?: number; unit?: string },
 ): { text: string; good: boolean | null } {
   if (now == null || before == null) return { text: '-', good: null }
   const diff = now - before
   if (Math.abs(diff) < 10 ** -digits / 2) return { text: 'same', good: null }
   return {
-    text: `${diff < 0 ? '↓' : '↑'} ${Math.abs(diff).toFixed(digits)}`,
+    text: `${diff < 0 ? '↓' : '↑'} ${Math.abs(diff).toFixed(digits)}${unit}`,
     good: lowerIsBetter ? diff < 0 : diff > 0,
   }
 }

@@ -29,7 +29,7 @@ export function StatsOverview({ stats }: { stats: GameStats }) {
       </div>
       <div className="stat-card">
         <div className="stat-card__label">Draws</div>
-        <div className="stat-card__value" style={{ color: 'var(--draw)' }}>
+        <div className="stat-card__value" style={{ color: 'var(--text-muted)' }}>
           {totalDraws.toLocaleString()}
         </div>
       </div>

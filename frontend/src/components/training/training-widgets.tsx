@@ -83,6 +83,7 @@ import type {
   TrainingProfile,
 } from '@/lib/training/types'
 import { useTrainingStore, type Celebration, type CelebrationVisual } from '@/store/training-store'
+import { plural } from '@/lib/plural'
 
 const MINUTE_MS = 60_000
 
@@ -572,7 +573,12 @@ function LatestGame({
     staleTime: 5 * 60 * 1000,
   })
   const game = query.data
-  if (!game || !onOpenGame) return null
+  if (!onOpenGame) return null
+  // Hold the row's height while it loads, or the stakes line and its button
+  // below it jump down when the game arrives.
+  if (query.isPending)
+    return <PanelSkeleton label="Loading your latest game" rows={1} rowHeight={86} />
+  if (!game) return null
   const white = game.user_color === 'white'
   const opponent = white ? game.black_username : game.white_username
   const rating = white ? game.black_rating : game.white_rating
@@ -635,6 +641,7 @@ export function TodayCard({
   const risk = useStreakRisk(profile)
   if (!profile) return <PanelSkeleton label="Loading today's training" rows={3} rowHeight={48} />
 
+  const repertoirePending = black.isPending || white.isPending
   const blackLines = black.data?.lines ?? []
   const whiteLines = white.data?.lines ?? []
   const dueBlack = dueLines(blackLines)
@@ -672,7 +679,7 @@ export function TodayCard({
     ? {
         label: `Learn ${lineTitle(nextFix)}`,
         note: dueMoves
-          ? `+15 XP · about 2 minutes · ${dueMoves.toLocaleString()} moves to review after`
+          ? `+15 XP · about 2 minutes · ${plural(dueMoves, 'move')} to review after`
           : '+15 XP · about 2 minutes',
         icon: BookOpen,
         start: () => {
@@ -795,7 +802,11 @@ export function TodayCard({
 
       {profile.quests ? <QuestList board={profile.quests} onOpenExplore={onOpenExplore} /> : null}
 
-      {step ? (
+      {repertoirePending ? (
+        // The next step and the stakes both wait for the repertoire; their
+        // space is held so the quests' buttons above do not slide when it lands.
+        <PanelSkeleton label="Finding your next step" rows={1} rowHeight={40} />
+      ) : step ? (
         <div className="today-card__step">
           <Button onClick={step.start} type="button" variant="primary">
             <step.icon size={14} /> {step.label}
@@ -808,7 +819,9 @@ export function TodayCard({
 
       <LatestGame onOpenGame={onOpenGame} username={username} />
 
-      {blackFixes.total ? (
+      {repertoirePending ? (
+        <PanelSkeleton label="Counting your Black fixes" rows={1} rowHeight={92} />
+      ) : blackFixes.total ? (
         <p
           className="train-callout today-card__stakes"
           data-tone={blackFixes.left ? 'bad' : 'good'}

@@ -3573,8 +3573,26 @@ body {
   }
 }
 
+/* Its own colour tokens: in light mode --success (#5c8c33) against --danger
+   was 3.3 dE for a deuteranope and too close to the draw grey; this set was
+   checked with the dataviz palette validator (all pairs: CVD 8.7, normal
+   17.1). The 2px gap in the surface colour keeps segments apart for anyone. */
+:root,
+.dark {
+  --result-win: var(--success);
+  --result-draw: var(--draw);
+  --result-loss: var(--danger);
+}
+
+.light {
+  --result-win: #7fa650;
+  --result-draw: #6b6864;
+  --result-loss: #c0392b;
+}
+
 .result-bar {
   display: flex;
+  gap: 2px;
   width: 100%;
   height: 8px;
   border-radius: 4px;
@@ -3584,6 +3602,19 @@ body {
 
 .result-bar span {
   height: 100%;
+  min-width: 2px;
+}
+
+.result-bar span[data-result='win'] {
+  background: var(--result-win);
+}
+
+.result-bar span[data-result='draw'] {
+  background: var(--result-draw);
+}
+
+.result-bar span[data-result='loss'] {
+  background: var(--result-loss);
 }
 
 .stats-time-row__main .result-bar {
@@ -3591,16 +3622,29 @@ body {
   min-width: 0;
 }
 
-/* White / draws / Black, coloured like the pieces rather than like a scoreboard. */
+/* White / draws / Black, coloured like the pieces rather than like a
+   scoreboard. Piece colours do not theme, so the bar carries its own edge: an
+   inset 1px track border and 2px gaps keep the white segment visible on a
+   white surface (1.13:1 alone) and the black one on a dark one (1.57:1). */
 .stats-bar {
-  height: 6px;
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  padding: 1px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--border);
   overflow: hidden;
+}
+
+.stats-bar > div {
+  min-width: 2px;
+  border-radius: 2px;
 }
 
 .stats-bar__segment--win {
   background: #f2f1ef;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 
 .stats-bar__segment--draw {
@@ -3609,6 +3653,12 @@ body {
 
 .stats-bar__segment--loss {
   background: #4a4744;
+}
+
+:root:not(.light) .stats-bar__segment--loss,
+.dark .stats-bar__segment--loss {
+  background: #141311;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
 }
 
 /* ── Empty states ─────────────────────────────────────────────────────────────
@@ -3757,33 +3807,48 @@ body {
   stroke-width: 2;
 }
 
+/* Round whatever the graph's aspect, and never cut by the edge: the
+   component clamps `top` 6px inside the box. The ring is the board's own
+   black, so a mark reads on both the white area and the dark ground. */
 .eval-graph__marker {
-  stroke: var(--surface);
-  stroke-width: 2;
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--piece-black);
+  border-radius: 50%;
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
-.eval-graph__hits {
+/* The whole graph is one slider: click a point to jump, arrows to step. */
+.eval-graph__slider {
   position: absolute;
   inset: 0;
-  display: flex;
-}
-
-.eval-graph__hit {
-  flex: 1;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
   cursor: pointer;
 }
 
-.eval-graph__hit:hover {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-.eval-graph__hit:focus-visible {
+.eval-graph__slider:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+  border-radius: var(--radius);
+}
+
+/* What the pointer is over, so a point can be read before it is clicked. */
+.eval-graph__readout {
+  position: absolute;
+  top: 4px;
+  transform: translateX(-50%);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .panel-skeleton {
@@ -4597,17 +4662,6 @@ body {
   animation: feedbackPop 0.22s var(--ease-out);
 }
 
-.eval-graph__marker {
-  transition:
-    transform 0.15s ease,
-    r 0.15s ease;
-  cursor: pointer;
-}
-
-.eval-graph__marker:hover {
-  r: 9;
-}
-
 .landing__quick-picks {
   display: flex;
   flex-direction: column;
@@ -4752,22 +4806,29 @@ body {
   color: var(--text-faint);
 }
 
+/* The grid lives on the list and each row joins it (display: contents), so
+   every track starts at the same x; per-row grids sized the value columns to
+   each row's own digits. */
 .phase-coverage__rows {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 7ch 4ch;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .phase-coverage__row {
-  display: grid;
-  grid-template-columns: minmax(64px, auto) 1fr auto auto;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--text-muted);
+  display: contents;
+}
+
+.phase-coverage__row--head > span {
+  font-size: 10.5px;
+  color: var(--text-faint);
 }
 
 .phase-coverage__label {
@@ -4795,12 +4856,10 @@ body {
 }
 
 .phase-coverage__count {
-  min-width: 44px;
   color: var(--text);
 }
 
 .phase-coverage__share {
-  min-width: 30px;
   color: var(--text-faint);
 }
 
@@ -5414,16 +5473,34 @@ body {
 }
 
 .points-lost__bar {
+  position: relative;
   height: 6px;
   border-radius: 999px;
   background: var(--border);
-  overflow: hidden;
 }
 
 .points-lost__bar span {
   display: block;
   height: 100%;
+  border-radius: inherit;
   background: var(--text-faint);
+}
+
+/* The phase's share of moves, so "loss share against move share" is read on
+   the bar itself; taller than the bar so it shows past the fill's end. */
+.points-lost__mark {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--text);
+  transform: translateX(-1px);
+}
+
+.points-lost__key {
+  margin: 0;
+  font-size: 11px;
 }
 
 .points-lost__bar[data-strong] span {
@@ -6624,21 +6701,22 @@ body {
   font-size: 0.74rem;
 }
 
+/* One grid for all bands (rows join it with display: contents), so the value
+   column is as wide as the widest value and every track starts and ends at
+   the same x. */
 .clock-bars ul {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 0.3rem 0.5rem;
   margin: 0;
   padding: 0;
   list-style: none;
+  font-variant-numeric: tabular-nums;
 }
 
 .clock-bars li {
-  display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.5rem;
-  font-variant-numeric: tabular-nums;
+  display: contents;
 }
 
 .clock-bars__track {
@@ -6804,11 +6882,59 @@ body {
   stroke-width: 1.5;
 }
 
+/* HTML over the SVG at a fixed size, in the accent's text colour (the fill
+   colour is 2.8:1 on white). */
 .rating-line__goal-label {
-  fill: var(--accent);
-  font-size: 9px;
+  position: absolute;
+  right: 4px;
+  transform: translateY(calc(-100% - 2px));
+  color: var(--accent-text);
+  font-size: 11px;
   font-weight: 700;
-  text-anchor: end;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.rating-line__chart {
+  position: relative;
+}
+
+/* The 90 days the pace is fitted on, so the headline's number has a span. */
+.rating-line__pace {
+  fill: var(--text);
+  fill-opacity: 0.045;
+}
+
+.rating-line__pace-label {
+  position: absolute;
+  bottom: 2px;
+  padding-left: 4px;
+  color: var(--text-faint);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.rating-line__ticks {
+  position: relative;
+  height: 16px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rating-line__ticks span {
+  position: absolute;
+  top: 2px;
+  white-space: nowrap;
+}
+
+.rating-line__ticks span[data-anchor='middle'] {
+  transform: translateX(-50%);
+}
+
+.rating-line__ticks span[data-anchor='end'] {
+  transform: translateX(-100%);
 }
 
 .rating-line__peak {
@@ -9883,19 +10009,69 @@ button.training-chip {
   padding: 0;
 }
 
-/* The improvement chart's dates: games run left to right in order, so the
-   ticks are what say whether the span is a week or a year. */
-.progress-trend__tick {
-  fill: var(--text-faint);
-  font-size: 8.5px;
-  font-weight: 600;
+/* The improvement chart's text is HTML at a fixed 11px beside the scaling
+   SVG: the dates (games run left to right in order, so the ticks are what
+   say whether the span is a week or a year), the two y values and the
+   training marker. */
+.progress-trend__plot {
+  display: grid;
+  grid-template-columns: 2.2em minmax(0, 1fr);
+  column-gap: 4px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
 
+.progress-trend__axis {
+  position: relative;
+  color: var(--text-faint);
+}
+
+.progress-trend__axis span {
+  position: absolute;
+  right: 0;
+  line-height: 1;
+  transform: translateY(-50%);
+}
+
+.progress-trend__chart {
+  position: relative;
+}
+
+.progress-trend__ticks {
+  position: relative;
+  grid-column: 2;
+  height: 16px;
+  color: var(--text-faint);
+  font-weight: 600;
+}
+
+.progress-trend__ticks span,
 .progress-trend__marker-label {
-  fill: var(--text-muted);
-  font-size: 8.5px;
+  position: absolute;
+  top: 2px;
+  white-space: nowrap;
+}
+
+.progress-trend__ticks span[data-anchor='middle'] {
+  transform: translateX(-50%);
+}
+
+.progress-trend__ticks span[data-anchor='end'],
+.progress-trend__marker-label[data-anchor='end'] {
+  transform: translateX(-100%);
+}
+
+.progress-trend__marker-label {
+  padding: 0 4px;
+  color: var(--text-muted);
   font-weight: 700;
+}
+
+.progress-trend__gridline {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  vector-effect: non-scaling-stroke;
 }
 
 /* A past game against the engine is a row that opens it, so it carries the
@@ -10173,8 +10349,10 @@ button.sparring__game:disabled {
 /* Where a Blunder Check set comes from: its own line under the intro. */
 .blunder-check__source {
   display: block;
-  margin-top: 0.3rem;
+  min-height: calc(2 * 1.45em);
+  margin: 0.3rem 0 0;
   font-size: 12px;
+  line-height: 1.45;
 }
 
 /* Promotion chooser: what a pawn on the last rank becomes. It lies over the
@@ -11150,4 +11328,187 @@ summary {
   .header__user {
     display: none;
   }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   LAYOUT AND DATA FIXES
+   Reserved space for content that arrives late, chart marks that read on
+   both themes, and rows that survive worst-case data.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* The progress arc sits outside the medal's rim, on the page, so it follows
+   the theme's gold: #8d5c05 on light, the same #f7d16b on dark. */
+.medallion svg {
+  color: var(--reward);
+}
+
+/* Coverage: the meter always stands at its loaded height. Two caption lines
+   is what the sidebar wraps the sentence to at its default width. */
+.coverage-meter__caption {
+  min-height: calc(2 * 1.5em);
+}
+
+.coverage-meter__next {
+  min-height: 1.5em;
+  line-height: 1.5;
+}
+
+/* .analysis-batch is a wrapping row: the short pending meter shared a line
+   with the activity text and then wrapped below it when the numbers came. */
+.analysis-batch > .engine-activity,
+.analysis-batch > .coverage-meter {
+  flex: 1 1 100%;
+}
+
+.coverage-meter--pending .coverage-meter__value {
+  display: inline-block;
+  width: 3.2ch;
+  height: 26px;
+  border-radius: 4px;
+}
+
+/* Stats: "Updating" floats over the corner instead of taking a row, which
+   moved the whole page 32px each time a refresh started and ended. */
+.stats-layout {
+  position: relative;
+}
+
+.stats-layout > .refresh-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+}
+
+/* Review page captions run one or two lines; hold two so switching pages
+   does not move the page below. */
+.review-pages__caption {
+  min-height: calc(2 * 1.45em);
+  line-height: 1.45;
+}
+
+/* Your games from here: the stats bar's slot and a fixed region for the
+   moves, whatever state the request is in. */
+.move-tree__stats {
+  min-height: 8px;
+  margin-bottom: 16px;
+}
+
+.move-tree__region {
+  height: 24rem;
+  min-height: 24rem;
+}
+
+/* Header: a pill where the player's controls will be, about as wide as they
+   measured (522px with labels, 285px without at phone width). */
+.header__pending {
+  display: inline-block;
+  width: 32rem;
+  max-width: 60vw;
+  height: 32px;
+  border-radius: 999px;
+}
+
+@media screen and (max-width: 900px) {
+  .header__pending {
+    width: 18rem;
+    max-width: 70vw;
+  }
+}
+
+/* A count not known yet: a digit-wide slot, not a "0". */
+.count-slot {
+  display: inline-block;
+  width: 3ch;
+  height: 0.9em;
+  vertical-align: -0.1em;
+  border-radius: 3px;
+}
+
+/* Openings Health in the ~295px sidebar: two columns at 240 + 300px
+   overflowed it; the viewport query never fired because the window is wide. */
+@container (max-width: 36rem) {
+  .theory-browse-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Library game cards with long names: the names give way (with the full
+   name in a tooltip), the ratings and the result never break or shrink, and
+   the meta row wraps instead of squeezing the date onto three lines. */
+.game-card__players {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.game-card__player {
+  min-width: 0;
+}
+
+.game-card__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-card__rating,
+.game-card__vs {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.game-card__meta {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.game-card__date,
+.game-card__moves {
+  white-space: nowrap;
+}
+
+/* Your week: the opponent's name truncates, the rating stays. */
+.scoresheet__player {
+  display: flex;
+  min-width: 0;
+}
+
+.scoresheet__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scoresheet__rating {
+  flex-shrink: 0;
+  white-space: pre;
+}
+
+/* Column resize handles take pointer and keyboard input. The visible hairline
+   is the handle's own background, so ::before can be a 24px invisible hit
+   area around the 8px handle; touch-action: none keeps a finger drag from
+   scrolling the page instead. */
+.resize-handle {
+  touch-action: none;
+  background: linear-gradient(var(--border-soft), var(--border-soft)) center / 1px 100% no-repeat;
+}
+
+.workspace .resize-handle::before,
+.workspace .resize-handle:hover::before,
+.workspace .resize-handle:active::before {
+  width: 24px;
+  background: transparent;
+}
+
+.workspace .resize-handle:hover,
+.workspace .resize-handle:focus-visible,
+.workspace .resize-handle[data-dragging] {
+  background-image: linear-gradient(var(--accent), var(--accent));
+}
+
+.workspace .resize-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

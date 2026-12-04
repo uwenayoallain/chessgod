@@ -20,7 +20,8 @@ export function MoveRow({ move, onSelect }: MoveRowProps) {
             <span className="muted move-row__count">
               {move.game_count.toLocaleString()}
               <span className="faint" style={{ fontSize: 11, marginLeft: 3 }}>
-                ({move.white_wins}W-{move.draws}D-{move.black_wins}L)
+                ({move.white_wins.toLocaleString()}W-{move.draws.toLocaleString()}D-
+                {move.black_wins.toLocaleString()}L)
               </span>
             </span>
           </div>

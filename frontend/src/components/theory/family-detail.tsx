@@ -10,6 +10,7 @@ import { parsePgnToReplay } from '@/lib/chess-utils'
 import { useAppStore } from '@/store/app-store'
 import { MistakeReview } from './mistake-review'
 import { VariationTree } from './variation-tree'
+import { plural } from '@/lib/plural'
 
 /**
  * The move that reaches an opening, read from its own PGN, so the board can
@@ -104,7 +105,7 @@ export function FamilyDetail({
               {family.eco ? <span className="badge">{family.eco}</span> : null}
             </div>
             <div className="workspace-list__meta">
-              <span>{family.user_game_count.toLocaleString()} games</span>
+              <span>{plural(family.user_game_count, 'game')}</span>
               <span>{Math.round(family.user_win_rate * 100)}% score</span>
             </div>
           </button>
@@ -115,7 +116,7 @@ export function FamilyDetail({
       <Card>
         <CardHeader>
           <h2>Your moves from here</h2>
-          <span className="muted">{tree.total_games.toLocaleString()} games</span>
+          <span className="muted">{plural(tree.total_games, 'game')}</span>
         </CardHeader>
         <CardBody className="column">
           {tree.total_games > 0 ? (

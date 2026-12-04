@@ -9,6 +9,7 @@ import {
   reviewCoverage,
   reviewSide,
   sideAccuracy,
+  sideAccuracyReport,
   sideOfPly,
   winningChances,
 } from './game-review'
@@ -152,6 +153,34 @@ describe('accuracy and the current move', () => {
     expect(sideAccuracy(annotations, [parent, child], analysisByFen, 'black')).toBeNull()
     expect(annotationAtFen(annotations, child)?.san).toBe('e4')
     expect(annotationAtFen(annotations, parent)).toBeNull()
+  })
+
+  it("withholds a side's accuracy until most of its moves are graded", () => {
+    const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+    const afterE4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
+    const afterE5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2'
+    const afterNf3 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2'
+    const line = (cp: number) => ({
+      bestMove: 'e2e4',
+      lines: [{ multipv: 1, depth: 22, score: { type: 'cp', value: cp }, pv: ['e2e4'] }],
+    })
+    const annotations = [
+      { ply: 1, san: 'e4', uci: 'e2e4', fen: afterE4, bestMove: 'e2e4', cpLoss: 0, label: 'Best' },
+      { ply: 2, san: 'e5', uci: 'e7e5', fen: afterE5, bestMove: 'e7e5', cpLoss: 0, label: 'Best' },
+      // White's second move is not graded yet.
+      { ply: 3, san: 'Nf3', uci: 'g1f3', fen: afterNf3, bestMove: null, cpLoss: null, label: null },
+    ] as never
+    const analysisByFen = {
+      [start]: line(30),
+      [afterE4]: line(-30),
+      [afterE5]: line(30),
+    } as never
+    const history = [start, afterE4, afterE5, afterNf3]
+    const white = sideAccuracyReport(annotations, history, analysisByFen, 'white')
+    expect(white).toEqual({ accuracy: null, graded: 1, total: 2 })
+    expect(sideAccuracy(annotations, history, analysisByFen, 'white')).toBeNull()
+    const black = sideAccuracyReport(annotations, history, analysisByFen, 'black')
+    expect(black).toEqual({ accuracy: 100, graded: 1, total: 1 })
   })
 
   it('says what a label means in a sentence', () => {

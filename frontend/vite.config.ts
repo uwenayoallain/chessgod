@@ -37,6 +37,44 @@ export default defineConfig({
   plugins: lazyPlugins(() => [
     react(),
     {
+      // The preview server sent hashed /assets/* with "no-cache", so every
+      // visit revalidated chunks whose names change with their content. They
+      // can be kept for good; index.html, which names them, must not be.
+      name: 'immutable-assets',
+      configurePreviewServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (req.url?.startsWith('/assets/')) {
+            const writeHead = res.writeHead.bind(res)
+            res.writeHead = ((statusCode: number, ...rest: unknown[]) => {
+              const headers = rest.find(
+                (value): value is Record<string, unknown> =>
+                  value != null && typeof value === 'object' && !Array.isArray(value),
+              )
+              const typeHeader =
+                Object.entries(headers ?? {}).find(
+                  ([key]) => key.toLowerCase() === 'content-type',
+                )?.[1] ?? res.getHeader('content-type')
+              const type = typeof typeHeader === 'string' ? typeHeader : ''
+              // A chunk that no longer exists falls back to index.html with a
+              // 200; caching that for a year would break the stale-build reload.
+              if (statusCode < 400 && !type.includes('text/html')) {
+                // sirv passes its own Cache-Control in the headers object,
+                // which would win over a header set beforehand.
+                if (headers) {
+                  for (const key of Object.keys(headers)) {
+                    if (key.toLowerCase() === 'cache-control') delete headers[key]
+                  }
+                }
+                res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+              }
+              return (writeHead as (...args: unknown[]) => typeof res)(statusCode, ...rest)
+            }) as typeof res.writeHead
+          }
+          next()
+        })
+      },
+    },
+    {
       name: 'cross-origin-isolation',
       configureServer(server) {
         server.middlewares.use((_, res, next) => {

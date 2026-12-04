@@ -97,10 +97,23 @@ export function Header() {
   return (
     <header className="header">
       <div className="header__brand">
-        <img alt="ChessGod" className="header__logo" height={512} src="/logo.webp" width={512} />
+        {/* A 132px copy for a mark drawn about 28px tall: the 845px original
+            was 36KB on every page load, this is 7KB. */}
+        <img
+          alt="ChessGod"
+          className="header__logo"
+          height={84}
+          src="/logo-header.webp"
+          width={132}
+        />
       </div>
 
       <div className="header__actions">
+        {/* Holds the player's controls' place while the summary loads, so
+            they do not appear out of nothing beside the theme button. */}
+        {username && !summary ? (
+          <span aria-hidden="true" className="header__pending skeleton" />
+        ) : null}
         {username && hasLibrary && (
           <>
             <div className="header__user" title={username}>
