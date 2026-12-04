@@ -196,6 +196,61 @@ describe('runReviewPool', () => {
     expect(results[0]?.[0].depth).toBe(19)
   })
 
+  it("hands a broken worker's positions to the engines that still work", async () => {
+    const { made, create } = fakeEngines(() => 1)
+    let created = 0
+    const createWithOneBroken = () => {
+      const engine = create()
+      if (created++ === 0) {
+        // This worker throws on every search, at once.
+        engine.play = vi.fn(async () => {
+          throw new Error('worker died')
+        })
+      }
+      return engine
+    }
+    const jobs = Array.from({ length: 60 }, (_, i) => ({ fen: `fen-${i}`, depth: 18 }))
+    const graded: string[] = []
+    const failed: string[] = []
+    const retire = vi.fn()
+    await runReviewPool({
+      jobs,
+      size: 3,
+      create: createWithOneBroken,
+      retire,
+      hash: 32,
+      signal: new AbortController().signal,
+      onResult: (job, lines) => (lines ? graded : failed).push(job.fen),
+    })
+    expect(failed).toEqual([])
+    expect(graded.sort()).toEqual(jobs.map((job) => job.fen).sort())
+    // The broken one was asked once and then left alone.
+    expect(made[0].play).toHaveBeenCalledOnce()
+    expect(retire.mock.calls.filter(([, healthy]) => !healthy)).toHaveLength(1)
+  })
+
+  it('reports a position as failed when the only engine left is broken', async () => {
+    const play = vi.fn(async () => {
+      throw new Error('worker died')
+    })
+    const results: Array<[string, boolean]> = []
+    await runReviewPool({
+      jobs: [
+        { fen: 'a', depth: 18 },
+        { fen: 'b', depth: 18 },
+      ],
+      size: 1,
+      create: () => ({ init: vi.fn(), stop: vi.fn(), destroy: vi.fn(), play }),
+      hash: 32,
+      signal: new AbortController().signal,
+      onResult: (job, lines) => results.push([job.fen, lines !== null]),
+    })
+    expect(results.sort(([x], [y]) => x.localeCompare(y))).toEqual([
+      ['a', false],
+      ['b', false],
+    ])
+  })
+
   it('tries a position once more when it comes back empty or too shallow', async () => {
     const answers: Array<UCIInfo[] | null> = [
       null,

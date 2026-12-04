@@ -12,6 +12,7 @@ vi.mock('@/lib/stockfish/engine', () => ({
     async init() {}
     analyze = mock.analyze
     stop() {}
+    destroy() {}
   },
 }))
 

@@ -135,14 +135,22 @@ type Slot = {
   index: number
   borrowed: BorrowedEngine | null
   healthy: boolean
+  /**
+   * The worker threw under a search: every later search on it fails at once,
+   * so it takes no more positions while another engine can.
+   */
+  broken: boolean
   revoked: boolean
   released: boolean
+  /** Its drain loop has ended: it takes no more positions. */
+  done: boolean
   /** Settles the search in hand when the slot is revoked. */
   cut: () => void
   cutting: Promise<null>
 }
 
 const REQUEUE = Symbol('requeue')
+const BROKEN = Symbol('broken')
 
 /**
  * Search every job across `size` engines, reporting each position as it
@@ -227,8 +235,10 @@ export async function runReviewPool({
       index: slots.length,
       borrowed,
       healthy: true,
+      broken: false,
       revoked: false,
       released: false,
+      done: false,
       cut,
       cutting,
     }
@@ -278,6 +288,7 @@ export async function runReviewPool({
         // The worker failed under this search: one engine going wrong is a
         // position to search elsewhere, not the end of the whole review.
         slot.healthy = false
+        slot.broken = true
         return null
       })
     const timedOut = new Promise<UCIInfo[] | null>((resolve) => {
@@ -320,6 +331,9 @@ export async function runReviewPool({
       Boolean(found?.length) && deepestDepth(found) >= Math.min(minDepth, job.depth)
     let lines = await search(slot, job, movetime)
     if (run.signal.aborted) return null
+    // A worker that threw is not asked again: the position goes to an engine
+    // that still works (see `drain`).
+    if (slot.broken && !slot.revoked) return BROKEN
     if (!usable(lines) && !slot.revoked) {
       // Once more: a null is usually a search the worker dropped, and a
       // shallow one a position that needed longer than its share.
@@ -335,6 +349,12 @@ export async function runReviewPool({
 
   const drains: Promise<void>[] = []
   let failure: { error: unknown } | null = null
+  /** Positions already handed on once from a broken worker. */
+  const handedOn = new Set<ReviewJob>()
+
+  /** Another engine still taking positions, which a broken one can hand its work to. */
+  const anotherWorking = (slot: Slot) =>
+    slots.some((other) => other !== slot && !other.broken && !other.revoked && !other.done)
 
   async function drain(slot: Slot) {
     try {
@@ -348,6 +368,24 @@ export async function runReviewPool({
           chunks[slot.index].push(job)
           break
         }
+        if (lines === BROKEN) {
+          // The worker failed: its position goes to an engine that still
+          // works and this one takes no more, rather than failing the rest of
+          // its stretch in milliseconds each. Handed on once only, so a
+          // position that breaks every worker it meets cannot take the whole
+          // pool down. With no other engine left, it is reported as failed
+          // and this one keeps going, as it is all the review has.
+          if (anotherWorking(slot)) {
+            if (handedOn.has(job)) onResult(job, null)
+            else {
+              handedOn.add(job)
+              chunks[slot.index].push(job)
+            }
+            break
+          }
+          onResult(job, null)
+          continue
+        }
         onResult(job, lines)
       }
       if (slot.revoked && !run.signal.aborted) {
@@ -360,6 +398,7 @@ export async function runReviewPool({
         }
       }
     } finally {
+      slot.done = true
       // A lent engine goes back the moment it is free, not when the last
       // engine of the pool is.
       if (slot.borrowed) releaseSlot(slot)
