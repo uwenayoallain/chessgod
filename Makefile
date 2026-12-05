@@ -1,4 +1,4 @@
-.PHONY: help run up tunnel tunnel-down tunnel-logs down logs build test db-backup db-restore db-backup-schedule db-backup-unschedule offline-page backend-test frontend-test frontend-check frontend-format frontend-build theory-sync clock-backfill ranking-eval system-audit course-audit triage-measure crawl engine-test repertoire-engine smoke
+.PHONY: help run up tunnel tunnel-down tunnel-logs down logs build test db-backup db-restore db-backup-schedule db-backup-unschedule offline-page backend-test backend-check frontend-test frontend-check frontend-format frontend-build theory-sync clock-backfill ranking-eval system-audit course-audit triage-measure crawl engine-test repertoire-engine smoke
 
 help:
 	@printf "ChessGod commands:\n"
@@ -19,6 +19,7 @@ help:
 	@printf "  make build         Build Docker images\n"
 	@printf "  make test          Run backend, frontend, and engine-harness tests\n"
 	@printf "  make backend-test  Run backend pytest suite\n"
+	@printf "  make backend-check Run Ruff on the backend app\n"
 	@printf "  make frontend-test Run frontend Vite+ test suite\n"
 	@printf "  make frontend-check Run frontend Vite+ format, lint, and type checks\n"
 	@printf "  make frontend-build Build the frontend production bundle\n"
@@ -102,6 +103,9 @@ test: backend-test frontend-test engine-test
 
 backend-test:
 	cd backend && .venv/bin/pytest
+
+backend-check:
+	cd backend && .venv/bin/ruff check app
 
 frontend-test:
 	cd frontend && vp test

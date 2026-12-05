@@ -35,23 +35,12 @@ export function parsePgnToReplay(pgn: string): ReplayStep[] {
   const parsed = new Chess()
   parsed.loadPgn(pgn)
 
-  const history = parsed.history({ verbose: true }) as Array<{
-    san: string
-    from: string
-    to: string
-    promotion?: string
-  }>
-  const replay = new Chess()
-
-  return history.map((move, index) => {
-    replay.move(move.san)
-    return {
-      ply: index + 1,
-      san: move.san,
-      uci: `${move.from}${move.to}${move.promotion ?? ''}`,
-      fen: normalizeFrontendFen(replay.fen()),
-    }
-  })
+  return parsed.history({ verbose: true }).map((move, index) => ({
+    ply: index + 1,
+    san: move.san,
+    uci: move.lan,
+    fen: normalizeFrontendFen(move.after),
+  }))
 }
 
 /**

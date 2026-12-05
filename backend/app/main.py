@@ -37,6 +37,7 @@ from app.services.master_openings import (
 from app.services.observability import get_observability_store
 from app.services.opening_families import seed_opening_families
 from app.services.theory import LichessExplorerClient
+from app.utils.json_fast import ORJSONResponse
 
 
 logger = logging.getLogger(__name__)
@@ -352,9 +353,7 @@ def _install_query_listeners() -> None:
 async def lifespan(app: FastAPI):
     _install_query_listeners()
 
-    # Building the common-book index replays every bundled ECO line with
-    # python-chess (~6s of CPU). Warm the lru_cache in a thread now instead of
-    # blocking the event loop inside the first /api/tree request after boot.
+    # Load the common-book index in a thread before the first tree request.
     app.state.book_warmup_task = asyncio.create_task(
         asyncio.to_thread(load_common_book_index)
     )
@@ -404,7 +403,9 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title="ChessGod", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="ChessGod", version="0.1.0", lifespan=lifespan, default_response_class=ORJSONResponse,
+)
 app.add_middleware(BodyLimitMiddleware)
 # A Review landing pulled 486KB of JSON (the two repertoires alone 459KB, 17KB
 # each gzipped). Cloudflare recompresses for the public site, but the tunnel's

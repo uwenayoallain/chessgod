@@ -29,7 +29,6 @@ from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 import hashlib
-import json
 import logging
 import os
 from pathlib import Path
@@ -37,9 +36,9 @@ import re
 import time
 from typing import Final, Literal
 
-from fastapi import HTTPException
-
 import edge_tts
+import orjson
+from fastapi import HTTPException
 
 from app.services.spoken_scripts import humanize
 
@@ -682,14 +681,14 @@ class SpeechCache:
             return None
         audio_path, words_path = paths
         try:
-            meta = json.loads(words_path.read_text(encoding="utf-8"))
+            meta = orjson.loads(words_path.read_bytes())
             audio = audio_path.read_bytes()
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
             logger.warning("Could not read cached speech clip %s", audio_path, exc_info=True)
             return None
-        if not audio or meta.get("format") != CACHE_FORMAT:
+        if not audio or not isinstance(meta, dict) or meta.get("format") != CACHE_FORMAT:
             return None
         try:
             os.utime(audio_path)  # Marks the clip used, for prune_disk.
@@ -748,13 +747,12 @@ class SpeechCache:
         if self._writes % DISK_PRUNE_EVERY == 0:
             self.prune_disk()
         audio_path, words_path = paths
-        payload = json.dumps(
+        payload = orjson.dumps(
             {**meta, "format": CACHE_FORMAT, "words": [word.as_dict() for word in clip.words]},
-            ensure_ascii=False,
         )
         try:
             audio_path.parent.mkdir(parents=True, exist_ok=True)
-            for path, data in ((audio_path, clip.audio), (words_path, payload.encode("utf-8"))):
+            for path, data in ((audio_path, clip.audio), (words_path, payload)):
                 partial = path.with_suffix(f"{path.suffix}.{os.getpid()}.part")
                 partial.write_bytes(data)
                 os.replace(partial, path)
@@ -1073,4 +1071,4 @@ async def prewarm_study_tts(
 
 if __name__ == "__main__":  # pragma: no cover - run by hand: python -m app.services.study_tts
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    print(json.dumps(asyncio.run(prewarm_study_tts())))
+    print(orjson.dumps(asyncio.run(prewarm_study_tts())).decode())

@@ -5,7 +5,12 @@ import { Chess } from 'chess.js'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
-import { finalPosition, moveLabels, resumeIndex } from '@/components/training/study-course-trainer'
+import {
+  finalPosition,
+  moveLabels,
+  resumeIndex,
+  StudyCourseTrainer,
+} from '@/components/training/study-course-trainer'
 import { drillableFixes } from '@/components/training/study-fix-trainer'
 import {
   firstLessonLine,
@@ -23,6 +28,7 @@ import type {
   StudyCourseLine,
   StudyCoursesListResponse,
   StudyGuideResponse,
+  StudyTrainMode,
 } from '@/lib/training/study-types'
 import { play } from '@/lib/sound'
 import { clearSpeechCache, getSpeechState, stopSpeech } from '@/lib/speech'
@@ -388,13 +394,6 @@ function serveShared() {
   )
 }
 
-async function openItalianCard() {
-  fireEvent.click(await screen.findByRole('button', { name: /All Playbooks/ }))
-  fireEvent.click(screen.getByRole('button', { name: /Defending the Italian/ }))
-  // The open card reads the course, and its counts become its own chapter's.
-  await screen.findByRole('button', { name: 'Review due (1)' })
-}
-
 /** Plays a move on the board as the player would, from wherever the board stands. */
 function playMove(san: string) {
   const board = new Chess(useAppStore.getState().currentFen)
@@ -575,10 +574,29 @@ function renderGuide(props: Partial<Parameters<typeof StudyGuide>[0]> = {}) {
   return render(wrap(<StudyGuide timeClass="rapid_blitz" username="saint_uwe" {...props} />))
 }
 
-async function openLibraryCard() {
-  fireEvent.click(await screen.findByRole('button', { name: /All Playbooks/ }))
-  fireEvent.click(screen.getByRole('button', { name: /Open Games for White/ }))
-  // The card's course is looked up from the player's courses.
+function renderTrainer(mode: StudyTrainMode, courseLine = line) {
+  return render(
+    wrap(
+      <StudyCourseTrainer
+        color={openGamesCourse.color}
+        courseId={openGamesCourse.id}
+        courseTitle={openGamesCourse.title}
+        line={courseLine}
+        mode={mode}
+        onClose={vi.fn()}
+        onPlayOut={vi.fn()}
+        onPracticeAgain={vi.fn()}
+        username={mockGuide.username}
+      />,
+    ),
+  )
+}
+
+async function openLibraryCard(name = /Open Games for White/) {
+  const tabs = await screen.findByRole('group', { name: 'Study Guide view' })
+  fireEvent.click(within(tabs).getByRole('button', { name: /All Playbooks/ }))
+  fireEvent.click(screen.getByRole('button', { name, expanded: false }))
+  // The open card reads the course and shows the count for its chapters.
   await screen.findByRole('button', { name: 'Review due (1)' })
 }
 
@@ -990,29 +1008,7 @@ describe('StudyGuide', () => {
 
   it('replays a line from its first move on request', async () => {
     const [e4, e5, nf3] = line.moves
-    const branching: StudyCourseDetail = {
-      ...openGamesCourse,
-      chapters: [
-        {
-          ...openGamesCourse.chapters[0],
-          lines: [{ ...line, moves: [{ ...e4, level: 1 }, e5, { ...nf3, level: 0 }] }],
-        },
-      ],
-    }
-    get.mockImplementation((url: string) =>
-      Promise.resolve({
-        data:
-          url === '/api/study/guide'
-            ? mockGuide
-            : url === '/api/study/courses'
-              ? listing
-              : branching,
-      }),
-    )
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: /Browse chapters & lines/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Learn Italian: main line' }))
+    renderTrainer('learn', { ...line, moves: [{ ...e4, level: 1 }, e5, { ...nf3, level: 0 }] })
     fireEvent.click(await screen.findByRole('button', { name: 'Play from the start' }))
     expect(await screen.findByText('Take the centre.')).toBeTruthy()
     expect(useAppStore.getState().currentFen.startsWith(START)).toBe(true)
@@ -1020,9 +1016,7 @@ describe('StudyGuide', () => {
   })
 
   it('takes back a wrong move in practice and asks for the right one', async () => {
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Review due (1)' }))
+    renderTrainer('practice')
     expect(await screen.findByText('Your move, from memory.')).toBeTruthy()
     expect(useAppStore.getState().trainerArrows).toEqual([])
 
@@ -1170,9 +1164,7 @@ describe('StudyGuide', () => {
   })
 
   it('draws only what the voice names while she speaks, and the marks once she is done', async () => {
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Start learning' }))
+    renderTrainer('learn')
     expect(await screen.findByText('Take the centre.')).toBeTruthy()
     await waitFor(() => expect(drawnArrows()).toEqual(['e2e4']))
 
@@ -1218,9 +1210,7 @@ describe('StudyGuide', () => {
 
   it('never reads a Learn move again once it is played, nor at the end of the line', async () => {
     window.localStorage.setItem('chessgod.study.autoRead', 'true')
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Start learning' }))
+    renderTrainer('learn')
     expect(await screen.findByText('Take the centre.')).toBeTruthy()
 
     // Auto-read starts with the step, so not even the move arrow is drawn first.
@@ -1263,9 +1253,7 @@ describe('StudyGuide', () => {
 
   it('explains a Practice move once, after it is played from memory', async () => {
     window.localStorage.setItem('chessgod.study.autoRead', 'true')
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Review due (1)' }))
+    renderTrainer('practice')
     expect(await screen.findByText('Your move, from memory.')).toBeTruthy()
     // Nothing is shown or said before the move.
     expect(screen.queryByText('Take the centre.', { exact: false })).toBeNull()
@@ -1300,9 +1288,7 @@ describe('StudyGuide', () => {
 
   it('stops the voice the moment an explained Learn move is played', async () => {
     window.localStorage.setItem('chessgod.study.autoRead', 'true')
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Start learning' }))
+    renderTrainer('learn')
     await waitFor(() => expect(getSpeechState().activeId).toBe('study:line-1:prompt:0'))
     await screen.findByRole('button', { name: 'Pause voice' })
     const clip = FakeAudio.instances[0]
@@ -1322,9 +1308,7 @@ describe('StudyGuide', () => {
 
   it('stops the voice when the move shown after a miss is played', async () => {
     window.localStorage.setItem('chessgod.study.autoRead', 'true')
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Review due (1)' }))
+    renderTrainer('practice')
     expect(await screen.findByText('Your move, from memory.')).toBeTruthy()
 
     playMove('d4')
@@ -1340,9 +1324,7 @@ describe('StudyGuide', () => {
 
   it('ends a Practice line on the takeaway of a last move played from memory', async () => {
     window.localStorage.setItem('chessgod.study.autoRead', 'true')
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Review due (1)' }))
+    renderTrainer('practice')
     expect(await screen.findByText('Your move, from memory.')).toBeTruthy()
     await playLineThrough()
 
@@ -1355,9 +1337,7 @@ describe('StudyGuide', () => {
   })
 
   it('ends a Practice line quietly when its last move was shown after a miss', async () => {
-    renderGuide()
-    await openLibraryCard()
-    fireEvent.click(screen.getByRole('button', { name: 'Review due (1)' }))
+    renderTrainer('practice')
     expect(await screen.findByText('Your move, from memory.')).toBeTruthy()
     playMove('e4')
     await boardOn(AFTER_E5)
@@ -1394,7 +1374,7 @@ describe('StudyGuide chapter scoping', () => {
 
   it('starts learning on the playbook chapter and keeps the next line inside it', async () => {
     renderGuide()
-    await openItalianCard()
+    await openLibraryCard(/Defending the Italian/)
     fireEvent.click(screen.getByRole('button', { name: 'Start learning' }))
 
     // Chapter 3 (the Italian), not chapter 1 (the Scotch) of the shared course.
@@ -1413,7 +1393,7 @@ describe('StudyGuide chapter scoping', () => {
 
   it('practises only the playbook due lines and offers nothing outside its chapters', async () => {
     renderGuide()
-    await openItalianCard()
+    await openLibraryCard(/Defending the Italian/)
     fireEvent.click(screen.getByRole('button', { name: 'Review due (1)' }))
     expect(await screen.findByText('Italian: Two Knights')).toBeTruthy()
     expect(screen.queryByText(/Kings Gambit/)).toBeNull()
@@ -1434,7 +1414,7 @@ describe('StudyGuide chapter scoping', () => {
 
   it('browses only the playbook chapters, the first of them open', async () => {
     renderGuide()
-    await openItalianCard()
+    await openLibraryCard(/Defending the Italian/)
     fireEvent.click(screen.getByRole('button', { name: /Browse chapters & lines/ }))
     expect(await screen.findByRole('button', { name: /Italian Game/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Scotch Game/ })).toBeNull()

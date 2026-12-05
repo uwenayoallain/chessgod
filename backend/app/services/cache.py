@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
-import hashlib
-from uuid import uuid4
 from collections import OrderedDict
+from collections.abc import Iterable
 from typing import Any
+from uuid import uuid4
+
+import orjson
 
 from app.config import settings
 
@@ -18,10 +21,21 @@ except ImportError:  # pragma: no cover - redis is a hard dependency in prod
     _redis_async = None
 
 
+def generation_suffix(generations: Iterable[bytes | str | None], *, epoch: str = "") -> str:
+    # Keep existing Redis keys and compare the same digest inside SWR's WATCH.
+    values = [value.decode("ascii") if isinstance(value, bytes) else value for value in generations]
+    token = epoch + json.dumps(values)
+    return ":generation:" + hashlib.sha256(token.encode()).hexdigest()[:24]
+
+
+def encode_cache_json(value: Any) -> bytes:
+    return orjson.dumps(value, option=orjson.OPT_NON_STR_KEYS)
+
+
 class SharedCache:
     """JSON cache backed by Redis, with an in-process fallback.
 
-    Redis keeps the cache shared across uvicorn workers and warm across
+    Redis keeps the cache shared across backend workers and warm across
     backend restarts. Every operation degrades gracefully: if Redis is not
     configured (tests, bare host dev) or a call fails, a per-process dict with
     the same TTL semantics takes over, so callers never need to care.
@@ -29,7 +43,7 @@ class SharedCache:
 
     def __init__(self, url: str | None, *, max_entries: int = 128, max_bytes: int = 16 * 1024 * 1024) -> None:
         self._redis = None
-        self._local: OrderedDict[str, tuple[float, str, int]] = OrderedDict()
+        self._local: OrderedDict[str, tuple[float, bytes, int]] = OrderedDict()
         self._max_entries = max_entries
         self._max_bytes = max_bytes
         self._local_bytes = 0
@@ -39,7 +53,7 @@ class SharedCache:
         if url and _redis_async is not None:
             self._redis = _redis_async.from_url(
                 url,
-                decode_responses=True,
+                decode_responses=False,
                 socket_connect_timeout=1.0,
                 socket_timeout=1.0,
             )
@@ -61,18 +75,23 @@ class SharedCache:
                     if self._pending_invalidations.get(prefix) == generation:
                         del self._pending_invalidations[prefix]
                 generations = await self._redis.hmget("cache:generations", prefixes)
-                token = json.dumps(generations)
+                return key + generation_suffix(generations)
             except Exception:
-                token = self._generation_epoch + json.dumps([self._generations.get(p) for p in prefixes])
-        else:
-            token = self._generation_epoch + json.dumps([self._generations.get(p) for p in prefixes])
-        return key + ":generation:" + hashlib.sha256(token.encode()).hexdigest()[:24]
+                logger.debug("Redis generation lookup failed for %s", key, exc_info=True)
+        return key + generation_suffix(
+            (self._generations.get(prefix) for prefix in prefixes), epoch=self._generation_epoch,
+        )
 
     async def get_json(self, key: str) -> Any | None:
         if self._redis is not None:
             try:
                 raw = await self._redis.get(key)
-                return None if raw is None else json.loads(raw)
+                if raw is None:
+                    return None
+                try:
+                    return orjson.loads(raw)
+                except orjson.JSONDecodeError:
+                    return json.loads(raw)
             except Exception:
                 logger.debug("Redis get failed for %s; using local cache", key, exc_info=True)
         entry = self._local.get(key)
@@ -83,7 +102,7 @@ class SharedCache:
             self._remove_local(key)
             return None
         self._local.move_to_end(key)
-        return json.loads(raw)
+        return orjson.loads(raw)
 
     def _remove_local(self, key: str) -> None:
         entry = self._local.pop(key, None)
@@ -91,7 +110,7 @@ class SharedCache:
             self._local_bytes -= entry[2]
 
     async def set_json(self, key: str, value: Any, *, ttl_seconds: float) -> None:
-        raw = json.dumps(value)
+        raw = encode_cache_json(value)
         if self._redis is not None:
             try:
                 await self._redis.set(key, raw, ex=max(1, int(ttl_seconds)))
@@ -102,7 +121,7 @@ class SharedCache:
         for expired in [key for key, (expiry, _, _) in self._local.items() if expiry <= now]:
             self._remove_local(expired)
         self._remove_local(key)
-        size = len(raw.encode("utf-8")) + len(key.encode("utf-8"))
+        size = len(raw) + len(key.encode("utf-8"))
         if size > self._max_bytes or self._max_entries <= 0 or ttl_seconds <= 0:
             return
         while self._local and (len(self._local) >= self._max_entries or self._local_bytes + size > self._max_bytes):
@@ -125,7 +144,7 @@ class SharedCache:
                 if self._pending_invalidations.get(prefix) == generation:
                     del self._pending_invalidations[prefix]
                 if not versioned_only:
-                    batch: list[str] = []
+                    batch: list[str | bytes] = []
                     async for key in self._redis.scan_iter(match=f"{prefix}*", count=500):
                         batch.append(key)
                         if len(batch) == 500:

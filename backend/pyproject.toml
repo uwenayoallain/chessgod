@@ -9,6 +9,7 @@ dependencies = [
   "edge-tts>=7.0.0",
   "fastapi>=0.115.0",
   "httpx>=0.27.0",
+  "orjson>=3.10.0",
   "psutil>=5.9.0",
   "pydantic-settings>=2.2.1",
   "python-chess>=1.999",
@@ -24,6 +25,7 @@ dev = [
   "httpx>=0.27.0",
   "pytest>=8.2.0",
   "pytest-asyncio>=0.23.7",
+  "ruff>=0.9.0",
 ]
 
 [build-system]
@@ -32,3 +34,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]

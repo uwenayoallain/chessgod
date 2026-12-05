@@ -12,6 +12,7 @@ from math import sqrt
 from typing import Any
 
 import chess
+import orjson
 from sqlalchemy import DateTime, Integer, Text, bindparam, case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1380,7 +1381,7 @@ async def _review_cache_token(session, username, due_at, excluded_positions):
     if len(rows) > 10_000:
         return None
     payload = [[pid, move, attempts, due.isoformat()] for pid, move, attempts, due in rows]
-    return hashlib.sha256(json.dumps([payload, sorted(set(excluded_positions or []))]).encode()).hexdigest()
+    return hashlib.sha256(orjson.dumps([payload, sorted(set(excluded_positions or []))])).hexdigest()
 
 
 async def _load_candidates(
@@ -2561,6 +2562,7 @@ async def record_drill_attempt(
         content = payload.model_dump(mode="json", exclude={"request_id"})
         content["username"] = payload.username.lower()
         content["continuation_supplied"] = "expected_follow_up" in payload.model_fields_set
+        # Existing drill receipts store a digest of the original JSON bytes.
         fingerprint = hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
         receipt = await session.scalar(select(DrillAttempt).where(
             DrillAttempt.username == payload.username,

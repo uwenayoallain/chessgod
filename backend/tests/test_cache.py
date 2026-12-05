@@ -1,6 +1,32 @@
+import hashlib
+import json
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.services.cache import SharedCache
+
+
+@pytest.mark.asyncio
+async def test_raw_redis_keeps_legacy_key_and_reads_existing_payload():
+    cache = SharedCache(None)
+    generations = ["existing-generation", None]
+    suffix = hashlib.sha256(json.dumps(generations).encode()).hexdigest()[:24]
+    key = f"study:guide:generation:{suffix}"
+    payload = {"message": "Café", "moves": {"e2e4": ["e4", 1]}}
+    cache._redis = AsyncMock()
+    cache._redis.hmget.return_value = [b"existing-generation", None]
+    cache._redis.get.return_value = json.dumps(payload).encode()
+
+    assert await cache.versioned_key("Study:Guide") == key
+    assert await cache.get_json(key) == payload
+    await cache.set_json(key, payload, ttl_seconds=120)
+    (written_key, raw), kwargs = cache._redis.set.await_args
+    assert written_key == key
+    assert isinstance(raw, bytes)
+    assert "Café".encode() in raw
+    assert json.loads(raw) == payload
+    assert kwargs == {"ex": 120}
 
 
 @pytest.mark.asyncio

@@ -7,9 +7,11 @@ import json
 import re
 from collections import OrderedDict, defaultdict, deque
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from threading import Lock
 from typing import Any
 
+import orjson
 from sqlalchemy import delete, event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
@@ -103,6 +105,18 @@ def _normalize_meta(value: Any) -> dict[str, str | int | float | bool | None] | 
         else:
             normalized[key] = _normalize_str(str(raw_value), max_len=256)
     return normalized or None
+
+
+def _dump_meta(meta: dict[str, Any] | None) -> str | None:
+    if meta is None:
+        return None
+    # The existing text column can hold arbitrary integers and nonfinite floats.
+    if all(not isinstance(value, float) or isfinite(value) for value in meta.values()):
+        try:
+            return orjson.dumps(meta).decode()
+        except orjson.JSONEncodeError:
+            pass
+    return json.dumps(meta)
 
 
 def _hash_passphrase(passphrase: str) -> str:
@@ -934,7 +948,7 @@ class ObservabilityStore:
                     duration_ms=event.get("duration_ms"),
                     message=event.get("message"),
                     url=event.get("url"),
-                    metadata_json=json.dumps(event["meta"]) if event.get("meta") is not None else None,
+                    metadata_json=_dump_meta(event.get("meta")),
                 )
                 for event in events
             ]
@@ -1102,6 +1116,15 @@ class ObservabilityStore:
     def _safe_load_meta(raw: str | None) -> dict[str, Any] | None:
         if not raw:
             return None
+        try:
+            parsed = orjson.loads(raw)
+            if not isinstance(parsed, dict):
+                return None
+            # orjson decodes integers beyond uint64 as floats.
+            if all(not isinstance(value, float) or abs(value) < 2**64 for value in parsed.values()):
+                return parsed
+        except orjson.JSONDecodeError:
+            pass
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError:

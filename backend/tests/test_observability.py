@@ -12,6 +12,14 @@ from app.models.observability_event import ObservabilityEvent
 from app.services import observability
 
 
+def test_metadata_round_trips_original_and_large_integer_values() -> None:
+    load = observability.ObservabilityStore._safe_load_meta
+    assert load('{"message": "Caf\\u00e9", "count": 10}') == {"message": "Café", "count": 10}
+    assert load('{"duration": Infinity}') == {"duration": float("inf")}
+    metadata = {"message": "Café", "count": 2**70 + 1}
+    assert load(observability._dump_meta(metadata)) == metadata
+
+
 @pytest.mark.asyncio
 async def test_request_metrics_use_route_templates_and_track_active_players(monkeypatch) -> None:
     store = observability.ObservabilityStore()

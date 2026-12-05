@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import json
 import hashlib
 from typing import Any
 
+import orjson
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -101,8 +101,8 @@ class Settings(BaseSettings):
     def parse_cors_origins(cls, value: Any) -> Any:
         if isinstance(value, str):
             try:
-                return json.loads(value)
-            except json.JSONDecodeError:
+                return orjson.loads(value)
+            except orjson.JSONDecodeError:
                 return [item.strip() for item in value.split(",") if item.strip()]
         return value
 

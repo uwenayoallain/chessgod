@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import httpx
+import orjson
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -483,7 +483,7 @@ async def import_status(username: str, request: Request):
                 status = await session.scalar(select(ImportJob.status).where(ImportJob.id == job_id))
             for event in events:
                 cursor = event.id
-                yield {"id": f"{job_id}:{cursor}", "data": json.dumps(event.payload)}
+                yield {"id": f"{job_id}:{cursor}", "data": orjson.dumps(event.payload).decode()}
                 if event.payload.get("type") in TERMINAL_EVENT_TYPES:
                     return
             if not events and status != "running":

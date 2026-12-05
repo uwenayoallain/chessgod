@@ -605,7 +605,7 @@ async def _award_review(
                 request_id=f"{key}:perfect" if key else None,
             )
     elif complete:
-        # Once per line content, so deleting and re-importing a course cannot pay it again.
+        # Keep the existing digest so re-importing a course cannot award XP twice.
         fingerprint = sha256(json.dumps([course.color, player_moves]).encode()).hexdigest()
         xp += await training.award(
             session, username, "line_learned", detail=detail,
@@ -638,6 +638,7 @@ async def record_course_review(
     receipt = None
     key = None
     if request_id is not None:
+        # Existing review receipts store a digest of the original JSON bytes.
         fingerprint = sha256(json.dumps([course_id, line_id, mode, moves], sort_keys=True).encode()).hexdigest()
         receipt, previous = await _claim_review(session, course.username, request_id, fingerprint)
         if previous is not None:

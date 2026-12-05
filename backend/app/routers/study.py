@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import base64
+from functools import lru_cache
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Response
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,6 +17,7 @@ from app.services.improvement import DEFAULT_TIME_CLASS
 from app.services.study_advisor import build_study_guide, serialize_playbook
 from app.services.study_curriculum import PLAYBOOKS
 from app.services.swr import stale_while_revalidate
+from app.utils.json_fast import ORJSONResponse
 
 router = APIRouter()
 
@@ -24,12 +25,12 @@ _STUDY_FRESH_SECONDS = 900.0
 _STUDY_LAST_SECONDS = 7 * 86_400.0  # a week: a return after a quiet day is served at once, then rebuilt
 
 
-@router.get("/guide")
+@router.get("/guide", response_model=dict)
 async def get_study_guide(
     username: str = Query(..., min_length=1, max_length=64),
     time_class: str = Query(DEFAULT_TIME_CLASS, pattern="^(rapid_blitz|rapid|blitz)$"),
     session: AsyncSession = Depends(get_db),
-) -> dict:
+) -> ORJSONResponse:
     """Return weakness-matched Master Playbooks, courses, books, and full catalog."""
     min_user_rating = await player_rating_floor(session, username)
 
@@ -42,7 +43,7 @@ async def get_study_guide(
         )
 
     key_suffix = f"{username}:{time_class}:{min_user_rating}".lower()
-    return await stale_while_revalidate(
+    guide = await stale_while_revalidate(
         session,
         fresh_base=f"study:guide:{key_suffix}",
         last_key=f"study:guidelast:{key_suffix}",
@@ -50,12 +51,18 @@ async def get_study_guide(
         fresh_ttl=_STUDY_FRESH_SECONDS,
         last_ttl=_STUDY_LAST_SECONDS,
     )
+    return ORJSONResponse(guide)
 
 
-@router.get("/playbooks")
-async def list_playbooks() -> dict:
+@lru_cache(maxsize=1)
+def _playbook_catalog_json() -> bytes:
+    return ORJSONResponse({"playbooks": [serialize_playbook(pb) for pb in PLAYBOOKS]}).body
+
+
+@router.get("/playbooks", response_model=dict)
+async def list_playbooks() -> Response:
     """Return the complete catalog of built-in Master Playbooks."""
-    return {"playbooks": [serialize_playbook(pb) for pb in PLAYBOOKS]}
+    return Response(_playbook_catalog_json(), media_type="application/json")
 
 
 CourseId = Annotated[int, Path(ge=1, le=2**63 - 1)]
@@ -148,7 +155,7 @@ async def study_tts_audio(payload: StudyTtsIn) -> Response:
 
 
 @router.post("/tts/narrate")
-async def study_tts_narrate(payload: StudyTtsIn) -> JSONResponse:
+async def study_tts_narrate(payload: StudyTtsIn) -> ORJSONResponse:
     """The same clip as `/tts`, base64 encoded, with board cues timed to the words that name them."""
     narration = await study_tts.narrate(payload.text, payload.voice, payload.side)
     body = {
@@ -158,4 +165,4 @@ async def study_tts_narrate(payload: StudyTtsIn) -> JSONResponse:
         "spoken_text": narration["spoken_text"],
         "cues": narration["cues"],
     }
-    return JSONResponse(content=body, headers=_TTS_CACHE_HEADERS)
+    return ORJSONResponse(content=body, headers=_TTS_CACHE_HEADERS)

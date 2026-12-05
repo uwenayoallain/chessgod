@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
-from hashlib import sha256
 from typing import Any
 
 from redis.exceptions import RedisError, WatchError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.database import _async_engine_for
-from app.services.cache import SharedCache, get_shared_cache
+from app.services.cache import SharedCache, encode_cache_json, generation_suffix, get_shared_cache
 
 logger = logging.getLogger(__name__)
 
@@ -58,11 +56,10 @@ async def _publish(
     prefixes = list(dict.fromkeys([*fresh_prefixes, *last_prefixes]))
 
     def matches(key: str, key_prefixes: list[str], generations: dict) -> bool:
-        token = json.dumps([generations[prefix] for prefix in key_prefixes])
-        return key.endswith(":generation:" + sha256(token.encode()).hexdigest()[:24])
+        return key.endswith(generation_suffix(generations[prefix] for prefix in key_prefixes))
 
     try:
-        raw = json.dumps(value)
+        raw = encode_cache_json(value)
         while True:
             try:
                 async with redis.pipeline() as pipe:

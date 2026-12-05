@@ -19,11 +19,12 @@ falls back to `chess_to_speech`, the plain reading.
 
 from __future__ import annotations
 
-import json
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Final, Literal
+
+import orjson
 
 Side = Literal["white", "black"]
 
@@ -51,7 +52,7 @@ _MOVE_LABEL = re.compile(
 def scripts() -> dict[str, str]:
     """Written text to its spoken script. Empty when the file is missing, so speech still works."""
     try:
-        raw = json.loads(SCRIPTS_PATH.read_text(encoding="utf-8"))
+        raw = orjson.loads(SCRIPTS_PATH.read_bytes())
     except (OSError, ValueError):
         return {}
     return {str(written).strip(): str(spoken).strip() for written, spoken in raw.items() if spoken}
@@ -196,7 +197,7 @@ def script_problems(written: str, spoken: str) -> list[str]:
 if __name__ == "__main__":  # pragma: no cover - python -m app.services.spoken_scripts FILE.json
     import sys
 
-    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    data = orjson.loads(Path(sys.argv[1]).read_bytes())
     pairs = data.items() if isinstance(data, dict) else ((row["text"], row["script"]) for row in data)
     bad = 0
     for written, spoken in pairs:

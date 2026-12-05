@@ -41,7 +41,7 @@ def migrate(connection, path, direction="upgrade"):
 
 
 @pytest_asyncio.fixture
-async def database():
+async def database(request):
     name = "chessgod_import_test_" + uuid4().hex
     admin = create_async_engine(configured_engine.url, isolation_level="AUTOCOMMIT")
     engine = create_async_engine(configured_engine.url.set(database=name))
@@ -51,8 +51,10 @@ async def database():
             await connection.execute(text(f'CREATE DATABASE "{name}"'))
             created = True
         async with engine.begin() as connection:
+            stop_at = getattr(request, "param", None)
             for path in sorted(MIGRATIONS.glob("*.py")):
-                if path.name[:3].isdigit() and int(path.name[:3]) < 19:
+                version = path.name[:3]
+                if version.isdigit() and (stop_at is None or int(version) <= stop_at):
                     await connection.run_sync(migrate, path)
         yield engine
     finally:
@@ -65,6 +67,7 @@ async def database():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("database", [18], indirect=True, ids=["pre-019"])
 async def test_identity_migration_preserves_rows_and_roundtrips(database):
     path = MIGRATIONS / "019_player_import_integrity.py"
     async with database.begin() as connection:
@@ -98,8 +101,6 @@ async def test_identity_migration_preserves_rows_and_roundtrips(database):
 
 @pytest.mark.asyncio
 async def test_real_postgres_concurrent_player_imports_and_job_lock(database):
-    async with database.begin() as connection:
-        await connection.run_sync(migrate, MIGRATIONS / "019_player_import_integrity.py")
     sessions = async_sessionmaker(database, expire_on_commit=False)
     parsed = parse_game_pgn('[Result "1-0"]\n\n1. e4 e5 1-0')
     ready = asyncio.Event()
@@ -119,7 +120,9 @@ async def test_real_postgres_concurrent_player_imports_and_job_lock(database):
             await update_tree_from_game(session, game_id, parsed, "1-0")
             await session.commit()
 
-    await asyncio.wait_for(asyncio.gather(import_player("Alice", "white"), import_player("Bob", "black")), timeout=15)
+    async with asyncio.timeout(15), asyncio.TaskGroup() as group:
+        group.create_task(import_player("Alice", "white"))
+        group.create_task(import_player("Bob", "black"))
     async with sessions() as session:
         assert len(list(await session.scalars(select(Game)))) == 2
         assert all(p.total_games == 1 for p in await session.scalars(select(Position)))
@@ -140,8 +143,6 @@ async def test_real_postgres_concurrent_player_imports_and_job_lock(database):
 
 @pytest.mark.asyncio
 async def test_complete_import_workflow_for_both_players_and_cached_retry(database, monkeypatch):
-    async with database.begin() as connection:
-        await connection.run_sync(migrate, MIGRATIONS / "019_player_import_integrity.py")
     sessions = async_sessionmaker(database, expire_on_commit=False)
     monkeypatch.setattr(import_games, "async_session_factory", sessions)
     monkeypatch.setattr(import_jobs, "async_session_factory", sessions)

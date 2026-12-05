@@ -193,7 +193,7 @@ async def test_paused_build_cannot_resurrect_invalidated_keys(prior_value) -> No
 @pytest.mark.asyncio
 async def test_redis_watch_rechecks_generation_after_conflicting_invalidation(monkeypatch) -> None:
     cache = get_shared_cache()
-    generations = {}
+    generations = {"redis-fence:": b"existing-generation"}
     fresh_base = "redis-fence:u:k"
     last_key = "redis-fence-last:u:k"
 
@@ -201,7 +201,7 @@ async def test_redis_watch_rechecks_generation_after_conflicting_invalidation(mo
         return [generations.get(prefix) for prefix in prefixes]
 
     async def invalidate_during_publish():
-        generations["redis-fence:u:"] = "next-generation"
+        generations["redis-fence:u:"] = b"next-generation"
         raise WatchError()
 
     first = Mock()
@@ -228,6 +228,7 @@ async def test_redis_watch_rechecks_generation_after_conflicting_invalidation(mo
         last_key, await cache.versioned_key(last_key), {"old": True}, 60, 60,
     )
     assert [call.args[0] for call in first.set.call_args_list] == [fresh_key, last_key]
+    assert all(call.args[1] == b'{"old":true}' for call in first.set.call_args_list)
     first.execute.assert_awaited_once()
     second.set.assert_not_called()
     second.execute.assert_not_awaited()

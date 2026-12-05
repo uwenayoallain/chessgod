@@ -33,6 +33,17 @@ describe('parsePgnToReplay', () => {
       },
     ])
   })
+
+  it('keeps the promoted piece in both the UCI and the resulting position', () => {
+    const replay = parsePgnToReplay('1. a4 h5 2. a5 h4 3. a6 h3 4. axb7 hxg2 5. bxa8=N')
+
+    expect(replay.at(-1)).toEqual({
+      ply: 9,
+      san: 'bxa8=N',
+      uci: 'b7a8n',
+      fen: 'Nnbqkbnr/p1ppppp1/8/8/8/8/1PPPPPpP/RNBQKBNR b KQk -',
+    })
+  })
 })
 
 describe('uciToSan', () => {
