@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.database import _async_engine_for, get_db
+from app.utils.json_fast import ORJSONResponse
 from app.engine_contract import (
     ENGINE_NAME,
     ENGINE_VERSION,
@@ -1211,7 +1212,7 @@ def _pool_flight(
     return task
 
 
-@router.get("/coverage")
+@router.get("/coverage", response_model=dict[str, int], response_class=ORJSONResponse)
 async def game_coverage(
     username: str = Query(...),
     color: str = Query("both", pattern="^(white|black|both)$"),
@@ -1226,8 +1227,8 @@ async def game_coverage(
     return await _QueueReader(session, scope).coverage()
 
 
-@router.get("/unanalyzed-fens")
-@router.post("/unanalyzed-fens")
+@router.get("/unanalyzed-fens", response_model=dict, response_class=ORJSONResponse)
+@router.post("/unanalyzed-fens", response_model=dict, response_class=ORJSONResponse)
 async def unanalyzed_fens(
     username: str = Query(...),
     color: str = Query("both", pattern="^(white|black|both)$"),
@@ -1505,7 +1506,7 @@ def _has_a_second_line(fen: str) -> bool:
     return board.legal_moves.count() >= 2
 
 
-@router.get("/trainer-multipv-fens")
+@router.get("/trainer-multipv-fens", response_model=dict, response_class=ORJSONResponse)
 async def trainer_multipv_fens(
     username: str = Query(..., min_length=1, max_length=64),
     limit: int = Query(default=6, ge=1, le=25),

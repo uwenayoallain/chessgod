@@ -19,7 +19,7 @@ from app.services.study_curriculum import PLAYBOOKS
 from app.services.swr import stale_while_revalidate
 from app.utils.json_fast import ORJSONResponse
 
-router = APIRouter()
+router = APIRouter(default_response_class=ORJSONResponse)
 
 _STUDY_FRESH_SECONDS = 900.0
 _STUDY_LAST_SECONDS = 7 * 86_400.0  # a week: a return after a quiet day is served at once, then rebuilt

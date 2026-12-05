@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -28,8 +28,9 @@ from app.services import (
     training_games,
     week_recap,
 )
+from app.utils.json_fast import ORJSONResponse
 
-router = APIRouter()
+router = APIRouter(default_response_class=ORJSONResponse)
 
 Color = Literal["white", "black"]
 
@@ -58,7 +59,7 @@ async def _repertoire(session: AsyncSession, username: str, color: str, time_cla
     )
 
 
-@router.get("/repertoire")
+@router.get("/repertoire", response_model=dict)
 async def get_repertoire(
     username: str = Query(..., min_length=1, max_length=64),
     color: Color = Query("black"),
@@ -66,11 +67,11 @@ async def get_repertoire(
     # The engine pass reads this after each upload, so it must see its own work.
     fresh: bool = False,
     session: AsyncSession = Depends(get_db),
-) -> dict:
+) -> ORJSONResponse:
     """A repertoire built from the player's games and the engine, with their memory of it."""
     repertoire = await _repertoire(session, username, color, time_class, fresh=fresh)
     progress = await training.load_move_progress(session, username)
-    return training.annotate_repertoire(repertoire, progress)
+    return ORJSONResponse(training.annotate_repertoire(repertoire, progress))
 
 
 class LineReviewIn(BaseModel):
