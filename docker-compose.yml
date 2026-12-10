@@ -174,9 +174,22 @@ services:
   # CRAWL_MAX_LOAD, so it yields the machine rather than competing for it.
   crawl:
     profiles: ["crawl"]
-    image: node:24-alpine
+    # Node plus Stockfish 19 compiled for this CPU (scripts/engine/Dockerfile).
+    # The wasm build the browser runs stops at 128-bit SIMD; the same source
+    # built natively searches 2.4x the nodes a second here (910k against 373k)
+    # and visits exactly the same ones, which the crawler checks on every
+    # engine start before trusting it. A crawl is limited by heat, so that is
+    # 2.4x the positions for the same package temperature. The first build
+    # takes a few minutes (profile-guided); after that it is a cached layer.
+    build:
+      context: ./scripts/engine
+      additional_contexts:
+        nets: ./frontend/public/stockfish
     working_dir: /app
     environment:
+      # auto: the native engine when it proves itself, else the wasm build.
+      # wasm forces the browser's build; native refuses to fall back.
+      STOCKFISH_ENGINE: ${STOCKFISH_ENGINE:-auto}
       CRAWL_API: ${CRAWL_API:-http://backend:8000}
       # Left unset on purpose: a "required variable" here would make
       # `docker compose config` fail for the whole file, breaking `make run`

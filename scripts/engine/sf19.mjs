@@ -1,21 +1,96 @@
 /**
- * Headless driver for the same Stockfish 19 build the browser runs.
+ * Headless driver for Stockfish 19: the browser's build, or the same search
+ * compiled for this CPU.
  *
  * Used by offline measurements and the resource-limited crawler. Both follow
- * the browser's pinned-build, verified-network and exact-score contract.
+ * the browser's pinned-build, verified-network and exact-score contract. Which
+ * build answers is a question of speed only: a native binary is used when one
+ * is present and reproduces the pinned search (`native.mjs`), and the wasm
+ * build otherwise, in its relaxed-SIMD variant where this Node supports it.
+ * Every one of them visits the same nodes and reports the same scores.
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PINNED_NNUE, verifyNnueBytes } from './nnue.mjs'
 import { engineTimeouts } from './timeouts.mjs'
 import { readyEngine } from './ready.mjs'
+import { nativeBinaryPath, openNative } from './native.mjs'
 
 const ASSET_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../frontend/public/stockfish',
 )
+
+// A module using one relaxed-SIMD instruction (wasm-feature-detect's probe).
+const RELAXED_SIMD_PROBE = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1, 13, 0,
+  65, 1, 253, 15, 65, 2, 253, 15, 253, 128, 2, 11,
+])
+
+/**
+ * Which wasm build to load. The relaxed-SIMD one uses the CPU's own
+ * multiply-add for the network's dot products (20% more nodes a second,
+ * measured) and is the same search: the instruction is only loosely specified
+ * for inputs the network never produces.
+ */
+export function wasmVariant({ dir = ASSET_DIR, supported = WebAssembly.validate(RELAXED_SIMD_PROBE) } = {}) {
+  const relaxed = 'sf_19_relaxed-simd'
+  if (supported && existsSync(path.join(dir, `${relaxed}.js`)) && existsSync(path.join(dir, `${relaxed}.wasm`))) {
+    return relaxed
+  }
+  return 'sf_19'
+}
+
+async function openWasm() {
+  const variant = wasmVariant()
+  const { default: Sf } = await import(path.join(ASSET_DIR, `${variant}.js`))
+  const engine = await Sf({
+    wasmBinary: readFileSync(path.join(ASSET_DIR, `${variant}.wasm`)),
+    locateFile: (file) => path.join(ASSET_DIR, file),
+    print: () => {},
+    printErr: () => {},
+  })
+
+  const netName = engine.getRecommendedNnue(0)
+  if (netName !== PINNED_NNUE) throw new Error(`Unexpected Stockfish 19 network: ${netName}`)
+  // Buffer already implements Uint8Array: avoid another full model-sized copy.
+  const netBytes = verifyNnueBytes(netName, readFileSync(path.join(ASSET_DIR, netName)))
+  engine.setNnueBuffer(netBytes, 0)
+  return { engine, kind: variant === 'sf_19' ? 'wasm' : 'wasm-relaxed-simd' }
+}
+
+// A native binary that failed its proof is not asked again by every engine of
+// a pool; the reason is reported once.
+let nativeRefused = null
+
+/**
+ * Open the fastest engine allowed. `STOCKFISH_ENGINE` is `auto` (native when
+ * a proven binary is there, else wasm), `native` (fail rather than fall back)
+ * or `wasm`.
+ */
+async function openEngine(choice) {
+  if (choice !== 'auto' && choice !== 'native' && choice !== 'wasm') {
+    throw new Error(`STOCKFISH_ENGINE must be auto, native or wasm, not "${choice}"`)
+  }
+  if (choice !== 'wasm') {
+    const binary = nativeBinaryPath()
+    if (choice === 'native' && !binary) {
+      throw new Error('STOCKFISH_ENGINE=native but no binary was found (set STOCKFISH_BIN or run `make engine-native`)')
+    }
+    if (binary && (choice === 'native' || !nativeRefused)) {
+      try {
+        return { engine: await openNative(binary), kind: 'native' }
+      } catch (error) {
+        if (choice === 'native') throw error
+        nativeRefused = error
+        console.error(`native Stockfish not used, falling back to wasm: ${error.message}`)
+      }
+    }
+  }
+  return openWasm()
+}
 
 /** Parse the score from a UCI `info` line, in centipawns from White's side. */
 export function parseInfoLine(line, sideToMove) {
@@ -55,28 +130,28 @@ export function finishSearch(best, move, depth) {
   return { ...best, terminal: false }
 }
 
-export async function createEngine({ threads = 1, hash = 256 } = {}) {
+export async function createEngine({
+  threads = 1,
+  hash = 256,
+  kind: choice = process.env.STOCKFISH_ENGINE ?? 'auto',
+} = {}) {
   const { search: SEARCH_TIMEOUT_MS, grace: STOP_GRACE_MS } = engineTimeouts()
-  const { default: Sf } = await import(path.join(ASSET_DIR, 'sf_19.js'))
-  const engine = await Sf({
-    wasmBinary: readFileSync(path.join(ASSET_DIR, 'sf_19.wasm')),
-    locateFile: (file) => path.join(ASSET_DIR, file),
-    print: () => {},
-    printErr: () => {},
-  })
-
-  const netName = engine.getRecommendedNnue(0)
-  if (netName !== PINNED_NNUE) throw new Error(`Unexpected Stockfish 19 network: ${netName}`)
-  // Buffer already implements Uint8Array: avoid another full model-sized copy.
-  const netBytes = verifyNnueBytes(netName, readFileSync(path.join(ASSET_DIR, netName)))
-  engine.setNnueBuffer(netBytes, 0)
+  const { engine, kind } = await openEngine(choice)
 
   await readyEngine(engine, { threads, hash })
 
   let onLine = () => {}
   engine.listen = (line) => onLine(line)
+  // Set while a search is running: ends it as a failure of the engine itself.
+  let failSearch = null
   engine.onError = (message) => {
-    throw new Error(`Stockfish: ${message}`)
+    const error = Object.assign(new Error(`Stockfish: ${message}`), { fatal: true })
+    if (kind !== 'native') throw error
+    // The process is gone. Nothing more will arrive from it, so the search in
+    // hand fails now rather than at its timeout, and the engine is never
+    // handed another.
+    poisoned = true
+    failSearch?.(error)
   }
 
   // Abandoning a search does not stop the engine. Reject on a timer and the
@@ -125,9 +200,19 @@ export async function createEngine({ threads = 1, hash = 256 } = {}) {
         poisoned = true
         searching = false
         cancelSearch = null
+        failSearch = null
         onLine = () => {}
         reject(Object.assign(new Error(`engine did not stop after ${SEARCH_TIMEOUT_MS}ms at depth ${depth}`), { fatal: true }))
       }, SEARCH_TIMEOUT_MS + STOP_GRACE_MS)
+      failSearch = (error) => {
+        clearTimeout(softTimer)
+        clearTimeout(hardTimer)
+        searching = false
+        cancelSearch = null
+        failSearch = null
+        onLine = () => {}
+        reject(error)
+      }
       cancelSearch = () => {
         if (cancelled) return
         cancelled = true
@@ -140,6 +225,7 @@ export async function createEngine({ threads = 1, hash = 256 } = {}) {
           poisoned = true
           searching = false
           cancelSearch = null
+          failSearch = null
           onLine = () => {}
           reject(Object.assign(new Error('search cancelled; engine did not acknowledge stop'), { cancelled: true }))
         }, STOP_GRACE_MS)
@@ -162,6 +248,7 @@ export async function createEngine({ threads = 1, hash = 256 } = {}) {
           clearTimeout(hardTimer)
           searching = false
           cancelSearch = null
+          failSearch = null
           onLine = () => {}
           if (cancelled) {
             // Stopped on request, short of its depth: not an answer to store.
@@ -189,9 +276,14 @@ export async function createEngine({ threads = 1, hash = 256 } = {}) {
           }
         }
       }
-      engine.uci(`setoption name MultiPV value ${multiPV}`)
-      engine.uci(`position fen ${fen}`)
-      engine.uci(`go depth ${depth}`)
+      try {
+        engine.uci(`setoption name MultiPV value ${multiPV}`)
+        engine.uci(`position fen ${fen}`)
+        engine.uci(`go depth ${depth}`)
+      } catch (error) {
+        poisoned = true
+        failSearch(Object.assign(error, { fatal: true }))
+      }
     })
   }
 
@@ -205,14 +297,19 @@ export async function createEngine({ threads = 1, hash = 256 } = {}) {
   }
 
   /**
-   * Stop and retire this engine. The build exposes no shutdown and `quit`
-   * aborts the wasm module, so a closed engine is simply never searched
-   * again; its memory goes with the process.
+   * Stop and retire this engine. A native process is killed, which gives its
+   * memory back at once. The wasm build exposes no shutdown and `quit` aborts
+   * the module, so a closed wasm engine is simply never searched again; its
+   * memory goes with the process.
    */
   function close() {
     stop()
     poisoned = true
+    if (kind === 'native') {
+      failSearch?.(Object.assign(new Error('engine closed'), { cancelled: true }))
+      engine.kill()
+    }
   }
 
-  return { analyse, stop, close, netName }
+  return { analyse, stop, close, netName: PINNED_NNUE, kind }
 }

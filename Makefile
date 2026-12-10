@@ -6,6 +6,7 @@ help:
 	@printf "  make start-local   Start installed local services without building or pulling images\n"
 	@printf "  make crawl-restart Restart the existing crawler with current local code\n"
 	@printf "  make crawl-recreate Recreate the crawler so changed CPU/memory limits apply\n"
+	@printf "  make engine-native  Build Stockfish 19 for this CPU (2.4x the wasm build, same search)\n"
 	@printf "  make backend-restart Restart the existing backend without building or pulling images\n"
 	@printf "  make tunnel        Start the stack plus Cloudflare Tunnel for chess.uwe.rw\n"
 	@printf "  make tunnel-down   Stop the tunnel stack\n"
@@ -64,6 +65,7 @@ crawl-restart:
 # Recreates the container so resource limits in docker-compose.yml take effect.
 .PHONY: crawl-recreate
 crawl-recreate:
+	docker compose --profile crawl build crawl
 	docker compose up -d --no-build --force-recreate crawl
 
 .PHONY: backend-restart
@@ -158,6 +160,16 @@ course-audit:
 triage-measure:
 	test -n "$(SAMPLE)" || (printf "SAMPLE=path/to/sample.json is required\n" && exit 2)
 	node scripts/engine/measure_triage.mjs "$(SAMPLE)" $(SHALLOW) $(DEEP)
+
+# Stockfish 19 compiled for this CPU, for the engine scripts run on the host
+# (`make crawl`, `make repertoire-engine`, the course audit). Same search as the
+# browser's wasm build at 2.4x the speed; the scripts use it once it is there
+# and has reproduced the pinned search, and the wasm build otherwise. A few
+# minutes of every core, once. The compose crawler builds its own in its image.
+.PHONY: engine-native
+engine-native:
+	NET_DIR=frontend/public/stockfish sh scripts/engine/build-native.sh scripts/engine/bin/stockfish-19
+	node scripts/engine/verify-native.mjs scripts/engine/bin/stockfish-19
 
 # Niced to the back of the queue, one thread per engine, and the pool sizes
 # itself every batch to whatever is left of the CRAWL_MAX_LOAD budget after

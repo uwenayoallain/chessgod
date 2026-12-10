@@ -3,9 +3,11 @@
  *
  * The browser crawl only runs while a tab is open and manages about ten
  * positions a minute; a library of this size needs hundreds of hours of that.
- * This does the same job headless, from the same Stockfish 19 build the browser
- * loads (`sf19.mjs`), so the rows it stores satisfy the engine contract
- * honestly rather than being a second engine's opinion.
+ * This does the same job headless, with the same Stockfish 19 search the
+ * browser runs (`sf19.mjs`): the browser's own wasm build, or that source
+ * compiled for this CPU once it has reproduced the pinned search node for node
+ * (`native.mjs`). So the rows it stores satisfy the engine contract honestly
+ * rather than being a second engine's opinion.
  *
  * The host is a shared machine, so the machine's owner always wins -- but an
  * idle machine is not a shared one, and the crawler now says so:
@@ -736,16 +738,30 @@ async function upload(items) {
 }
 
 // Engines are created on demand and then kept. Growing means starting one more
-// (a few seconds of WASM and network load, paid once); shrinking means simply
-// not handing work to the tail of the pool. A parked engine costs its hash
-// table and wasm heap -- about 450MB -- and no CPU at all, which is why the
-// ceiling is bounded by CRAWL_MEMORY rather than by the load budget. Tearing
-// engines down instead is not an option worth taking: the Stockfish build
-// exposes no shutdown, and `quit` on a wasm module aborts it.
+// (a second or so of engine and network load, paid once); shrinking means
+// simply not handing work to the tail of the pool. A parked engine costs its
+// hash table and its copy of the network -- about 450MB for a wasm engine --
+// and no CPU at all, which is why the ceiling is bounded by CRAWL_MEMORY
+// rather than by the load budget. Tearing engines down instead is not an
+// option worth taking: the wasm build exposes no shutdown, and `quit` on a
+// wasm module aborts it.
+const ENGINE_KINDS = {
+  native: 'native build for this CPU (proved identical to the browser build)',
+  'wasm-relaxed-simd': 'the browser wasm build, relaxed SIMD',
+  wasm: 'the browser wasm build',
+}
 const pool = []
+let engineKind = null
 async function poolOf(size) {
   while (pool.length < size) {
-    pool.push(await createEngine({ threads: THREADS, hash: HASH_MB }))
+    const engine = await createEngine({ threads: THREADS, hash: HASH_MB })
+    // Said once, and again if it ever changes: the build decides how many
+    // positions an hour of this machine's heat buys.
+    if (engine.kind !== engineKind) {
+      engineKind = engine.kind
+      log(`engine: Stockfish 19, ${ENGINE_KINDS[engine.kind] ?? engine.kind}`)
+    }
+    pool.push(engine)
   }
   return pool.slice(0, size)
 }

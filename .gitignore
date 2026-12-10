@@ -36,6 +36,9 @@ frontend/public/stockfish/*.js
 frontend/public/stockfish/*.wasm
 !frontend/public/stockfish/README.txt
 
+# Stockfish 19 compiled for this machine (`make engine-native`)
+scripts/engine/bin/
+
 # pnpm content-addressable store created inside the frontend container
 frontend/.pnpm-store/
 
