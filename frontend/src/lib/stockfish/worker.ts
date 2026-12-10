@@ -1,7 +1,7 @@
 import type StockfishWeb from '@lichess-org/stockfish-web'
 
 import { buildUciSearchCommands } from './analysis-policy'
-import { getStockfishModuleUrl, getStockfishNnueUrl } from './asset-url'
+import { getStockfishModuleUrls, getStockfishNnueUrl } from './asset-url'
 import { fetchNnueBuffer, resolveNnueLoads } from './nnue'
 import type { EngineWorkerCommand, EngineWorkerEvent, EngineWorkerStatus } from './protocol'
 
@@ -104,6 +104,23 @@ function attachListeners(engine: StockfishWeb) {
   }
 }
 
+/** Start the first engine build that loads; the last one is plain sf_19. */
+async function createFastestEngine(): Promise<StockfishWeb> {
+  const moduleUrls = getStockfishModuleUrls(self.location.origin)
+  for (const [index, moduleUrl] of moduleUrls.entries()) {
+    try {
+      const { default: createStockfish } = await import(
+        /* @vite-ignore */
+        moduleUrl
+      )
+      return await createStockfish()
+    } catch (error) {
+      if (index === moduleUrls.length - 1) throw error
+    }
+  }
+  throw new Error('No analysis engine build is available.')
+}
+
 async function initializeEngine(config: Extract<EngineWorkerCommand, { type: 'init' }>) {
   if (initialized) {
     return
@@ -117,12 +134,7 @@ async function initializeEngine(config: Extract<EngineWorkerCommand, { type: 'in
   initPromise = (async () => {
     try {
       sendStatus('initializing')
-      const moduleUrl = getStockfishModuleUrl(self.location.origin)
-      const { default: createStockfish } = await import(
-        /* @vite-ignore */
-        moduleUrl
-      )
-      const engine = await createStockfish()
+      const engine = await createFastestEngine()
 
       attachListeners(engine)
 

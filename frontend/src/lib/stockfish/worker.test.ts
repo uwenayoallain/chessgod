@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vite-plus/test'
 
 import type { EngineWorkerCommand, EngineWorkerEvent } from './protocol'
 
-const { fakeEngine } = vi.hoisted(() => ({
+const { fakeEngine, moduleUrls } = vi.hoisted(() => ({
+  moduleUrls: { list: ['@lichess-org/stockfish-web'] },
   fakeEngine: {
     listen: (_line: string) => {},
     onError: (_message: string) => {},
@@ -13,12 +14,13 @@ const { fakeEngine } = vi.hoisted(() => ({
 }))
 
 vi.mock('./asset-url', () => ({
-  getStockfishModuleUrl: () => '@lichess-org/stockfish-web',
+  getStockfishModuleUrls: () => moduleUrls.list,
   getStockfishNnueUrl: () => 'http://localhost/stockfish/nn-039058c6f2c0.nnue',
 }))
 vi.mock('@lichess-org/stockfish-web', () => ({ default: async () => fakeEngine }))
 
 afterEach(() => {
+  moduleUrls.list = ['@lichess-org/stockfish-web']
   vi.unstubAllGlobals()
   vi.resetModules()
   vi.clearAllMocks()
@@ -155,4 +157,20 @@ it('cancels a search requested before readyok when a stop arrives during the han
   fakeEngine.listen('readyok')
   expect(fakeEngine.uci).not.toHaveBeenCalledWith('position fen cancelled')
   expect(fakeEngine.uci).not.toHaveBeenCalledWith('go depth 20')
+})
+
+it('loads the plain build when the faster one will not start', async () => {
+  const events: EngineWorkerEvent[] = []
+  const scope = {
+    location: { origin: 'http://localhost' },
+    postMessage: (event: EngineWorkerEvent) => events.push(event),
+    onmessage: (_event: { data: EngineWorkerCommand }) => {},
+  }
+  vi.stubGlobal('self', scope)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(new Uint8Array([1, 2, 3]))))
+  moduleUrls.list = ['/stockfish/a-build-that-is-not-there.js', '@lichess-org/stockfish-web']
+  await import('./worker')
+  scope.onmessage({ data: { type: 'init', threads: 1, hash: 16 } })
+  await vi.waitFor(() => expect(fakeEngine.uci).toHaveBeenCalledWith('uci'))
+  expect(events.some((event) => event.type === 'error')).toBe(false)
 })
