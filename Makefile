@@ -115,7 +115,7 @@ frontend-test:
 # The harness that drives Stockfish outside the browser. Only *.test.mjs --
 # the other files in that folder start an engine when executed.
 engine-test:
-	node --test "$(or $(ENGINE_TEST_FILES),scripts/engine/*.test.mjs)"
+	node --test $(or $(ENGINE_TEST_FILES),"scripts/engine/*.test.mjs" "scripts/cloudflare/*.test.mjs")
 
 frontend-check:
 	cd frontend && vp check

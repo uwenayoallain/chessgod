@@ -1,6 +1,7 @@
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import react from '@vitejs/plugin-react'
+import { isContentNamed } from './scripts/content-named'
 
 const serverOptions = {
   // Vite refuses requests for any host it does not know, so the public
@@ -40,10 +41,14 @@ export default defineConfig({
       // The preview server sent hashed /assets/* with "no-cache", so every
       // visit revalidated chunks whose names change with their content. They
       // can be kept for good; index.html, which names them, must not be.
+      // The engine's network is named by its own SHA-256 the same way, and at
+      // 98MB it is the one file worth keeping most: sent "no-cache" it could
+      // be held by neither a browser's HTTP cache nor Cloudflare's edge, so
+      // every first download came up the laptop's own uplink (65s measured).
       name: 'immutable-assets',
       configurePreviewServer(server) {
         server.middlewares.use((req, res, next) => {
-          if (req.url?.startsWith('/assets/')) {
+          if (isContentNamed(req.url)) {
             const writeHead = res.writeHead.bind(res)
             res.writeHead = ((statusCode: number, ...rest: unknown[]) => {
               const headers = rest.find(

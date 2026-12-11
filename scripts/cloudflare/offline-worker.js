@@ -6,16 +6,32 @@
  * a paid-plan feature, so this Worker sits in front of the hostname instead:
  * every request passes straight through to the tunnel, and only a page
  * request (a browser asking for HTML) that comes back as a tunnel or gateway
- * error is answered with our own page — the board put away, a line of copy,
+ * error is answered with our own page: the board put away, a line of copy,
  * and a script that checks the health endpoint and reloads the moment the
  * server is back. API and asset requests keep their real status, so the app's
  * own outage screen still works when it is already open.
+ *
+ * It also lets Cloudflare keep the engine's network at the edge. That file is
+ * 98MB, named by its own SHA-256 and sent as immutable, but `.nnue` is not an
+ * extension Cloudflare caches by default, so every first download of it came
+ * through the tunnel from one laptop's uplink: 65 seconds, measured, before a
+ * new browser could show its first engine line, and 3.5s of the laptop's CPU
+ * compressing it each time. Nothing else is touched: the origin's own
+ * Cache-Control still decides how long a copy lives, and its answer for a name
+ * that does not exist (the app's HTML, "no-cache") is not kept.
  *
  * Deployed by `make offline-page` (scripts/cloudflare/deploy_offline_page.py),
  * routed on chess.uwe.rw/*.
  */
 
 const OFFLINE_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530])
+const NETWORK = /^\/stockfish\/nn-[a-f0-9]{12}\.nnue$/
+
+function edgeCache(request) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return undefined
+  if (!NETWORK.test(new URL(request.url).pathname)) return undefined
+  return { cf: { cacheEverything: true } }
+}
 
 export default {
   async fetch(request) {
@@ -23,7 +39,7 @@ export default {
       request.method === 'GET' && (request.headers.get('accept') || '').includes('text/html')
     let response
     try {
-      response = await fetch(request)
+      response = await fetch(request, edgeCache(request))
     } catch (error) {
       if (!wantsPage) throw error
       return offlinePage()
