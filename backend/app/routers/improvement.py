@@ -14,7 +14,9 @@ from app.schemas.improvement import (
 from app.services.game_scope import player_rating_floor
 from app.services.improvement import DEFAULT_TIME_CLASS, build_improvement_plan, record_drill_attempt
 from app.services.points_lost import build_points_lost
-from app.services.swr import _refreshes as _plan_refreshes, stale_while_revalidate
+# The plan's in-flight rebuilds, reachable from here so its tests can clear them.
+from app.services.swr import _refreshes as _plan_refreshes  # noqa: F401
+from app.services.swr import stale_while_revalidate
 from app.services import training
 
 
