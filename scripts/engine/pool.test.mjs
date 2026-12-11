@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   targetWorkers, createLoadHistory, nextWorkers, parseCpuPressure, pressureLimit,
+  releaseNative,
 } from './pool.mjs'
 
 const base = { cores: 8, threads: 1, maxLoad: 0.7, min: 1, max: 6 }
@@ -158,4 +159,16 @@ test('pressure never grows the pool and never starves it below the floor', () =>
 
 test('an unmeasurable machine falls back to the load budget alone', () => {
   assert.equal(pressureLimit({ active: 5, pressure: null, maxPressure: 20 }), 5)
+})
+
+test('an idle crawler gives back its native engines and keeps the ones it cannot close', () => {
+  const closed = []
+  const engine = (name, kind) => ({ name, kind, close: () => closed.push(name) })
+  const pool = [engine('a', 'native'), engine('b', 'wasm'), engine('c', 'native')]
+  assert.equal(releaseNative(pool), 2)
+  assert.deepEqual(closed, ['a', 'c'])
+  // A wasm module has no shutdown; it stays parked rather than being broken.
+  assert.deepEqual(pool.map((kept) => kept.name), ['b'])
+  assert.equal(releaseNative(pool), 0)
+  assert.equal(releaseNative([]), 0)
 })

@@ -39,6 +39,15 @@ LAG_SAMPLES = 30
 # Request paths that prove a machine is running, never that a person is here.
 # The healthcheck fires for the life of the container, and the crawler can
 # poll for days on an empty desk.
+# Polled around the clock by a machine, and only worth a stored row when one
+# fails: the container healthcheck, and the idle crawler's "any new games?"
+# (every twenty seconds, which would be 4,300 rows a day saying nothing).
+_UNSTORED_WHEN_HEALTHY = frozenset({
+    "/api/health",
+    "/api/health/ready",
+    "/api/games/unanalyzed-fens/signal",
+})
+
 MACHINE_REQUEST_PREFIXES = (
     "/api/health",
     "/api/games/unanalyzed-fens",
@@ -408,7 +417,7 @@ class ObservabilityStore:
             # few seconds: 72-86% of every stored request row, and nothing
             # anyone reads. It still counts in the live metrics above; only a
             # failing one is worth keeping.
-            if path in ("/api/health", "/api/health/ready") and status_code < 500:
+            if path in _UNSTORED_WHEN_HEALTHY and status_code < 500:
                 return
 
             self._persist_queue.append(

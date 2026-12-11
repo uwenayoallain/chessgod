@@ -23,3 +23,45 @@ export function createIdleWait({ baseMs, maxMs }) {
     },
   }
 }
+
+/**
+ * Sit out an idle wait, ending it early when the library's work signal moves.
+ *
+ * The doubling above is what made an empty queue cheap, and also what made a
+ * new game wait: imported while the crawler slept, it sat unsearched for up to
+ * the ceiling (thirty minutes) while the player opened it and reviewed it in
+ * the browser instead. `readSignal` asks the backend for a token that moves
+ * when an import changes what there is to analyse (one Redis read, no queue
+ * walk), so it can be asked every few seconds for the whole wait.
+ *
+ * `baseline` is the token the empty queue answer carried, so an import that
+ * landed between that answer and this wait still reads as news. Without one
+ * (an older backend) the first reading is taken as the baseline. A reading
+ * that fails is skipped: the queue loop owns outages, and a backend that is
+ * down has no new work to offer either.
+ *
+ * Resolves true when the signal moved, false when the wait ran its length or
+ * the crawler was told to stop.
+ */
+export async function waitUnlessNews({
+  waitMs, pollMs, baseline, readSignal, sleep, stopped = () => false, now = Date.now,
+}) {
+  const deadline = now() + waitMs
+  let known = baseline ?? null
+  while (!stopped()) {
+    const left = deadline - now()
+    if (left <= 0) return false
+    await sleep(Math.min(pollMs, left))
+    if (stopped() || now() >= deadline) return false
+    let current
+    try {
+      current = await readSignal()
+    } catch {
+      continue
+    }
+    if (current == null) continue
+    if (known == null) known = current
+    else if (current !== known) return true
+  }
+  return false
+}

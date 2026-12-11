@@ -124,3 +124,33 @@ export function pressureLimit({ active, pressure, maxPressure, min = 1 }) {
   if (pressure == null || pressure <= maxPressure) return active
   return Math.max(min, Math.floor(active / 2))
 }
+
+/**
+ * Give back the engines that can be given back, for a crawler with nothing to
+ * search.
+ *
+ * A parked engine costs no CPU but keeps its hash table and its copy of the
+ * network: 345MB measured for a native one, held for as long as the queue
+ * stays empty, which on a fully analysed library is most of the day. A native
+ * engine is a child process, so closing it returns all of that, and starting
+ * one again is about half a second (the identity proof included). A wasm
+ * engine is a module inside this process with no shutdown, so those stay
+ * parked as before.
+ *
+ * Empties `pool` of what it closed and returns how many that was.
+ */
+export function releaseNative(pool) {
+  const kept = []
+  let released = 0
+  for (const engine of pool) {
+    if (engine.kind === 'native') {
+      engine.close()
+      released += 1
+    } else {
+      kept.push(engine)
+    }
+  }
+  pool.length = 0
+  pool.push(...kept)
+  return released
+}

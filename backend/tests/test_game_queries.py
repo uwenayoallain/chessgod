@@ -20,6 +20,7 @@ from app.routers.games import (
     _DecisionPairTarget,
     _is_storable_fen,
     _pair_work,
+    queue_work_signal,
     game_opening_groups,
     game_stats,
     get_opening_preview,
@@ -378,6 +379,68 @@ async def test_unanalyzed_fens_returns_depth_coverage_metadata() -> None:
         assert payload["min_user_rating"] == 1000
 
     await engine.dispose()
+
+
+@pytest.mark.usefixtures("symbolic_queue_fens")
+@pytest.mark.asyncio
+async def test_the_work_signal_moves_with_an_import_and_never_with_an_upload() -> None:
+    """An idle crawler waits on this token instead of asking the queue.
+
+    It has to move when an import adds games, or a new game waits out the
+    crawler's whole idle wait (up to thirty minutes), and it must hold still
+    when evaluations are uploaded, or the crawler's own work would wake it.
+    """
+    from app.services.improvement import invalidate_improvement_caches
+
+    get_shared_cache()._local.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+
+    async with session_factory() as session:
+        session.add(build_game(1, "https://chess.com/game/1", "Italian Game", datetime(2024, 1, 1, tzinfo=UTC)))
+        session.add(Position(id=1, fen="start", total_games=1, white_wins=1, draws=0, black_wins=0))
+        session.add(GamePosition(game_id=1, position_id=1, ply=0, move_san=None, move_uci=None))
+        await session.commit()
+
+        before = await queue_work_signal("tester")
+        payload = await unanalyzed_fens(
+            username="tester", color="both", time_class=None, min_depth=20, limit=1, session=session,
+        )
+        # The queue hands out the token it was answered under, so the crawler
+        # starts its wait from the state the answer described.
+        assert payload["work_signal"] == before
+        assert await queue_work_signal("Tester") == before
+
+        await invalidate_improvement_caches("tester", include_queue_counts=False)
+        assert await queue_work_signal("tester") == before
+
+        await invalidate_improvement_caches("tester")
+        after = await queue_work_signal("tester")
+        assert after != before
+        # Somebody else's import is not this player's news.
+        await invalidate_improvement_caches("somebody-else")
+        assert await queue_work_signal("tester") == after
+
+    await engine.dispose()
+
+
+def test_the_work_signal_endpoint_needs_no_database() -> None:
+    app = FastAPI()
+    app.include_router(games_router.router, prefix="/api/games")
+
+    async def no_database():
+        raise AssertionError("the signal must not open a database session")
+        yield None
+
+    app.dependency_overrides[get_db] = no_database
+    with TestClient(app) as client:
+        response = client.get("/api/games/unanalyzed-fens/signal", params={"username": "tester"})
+        again = client.get("/api/games/unanalyzed-fens/signal", params={"username": "tester"})
+    assert response.status_code == 200
+    assert response.json()["work_signal"]
+    assert again.json() == response.json()
 
 
 @pytest.mark.usefixtures("symbolic_queue_fens")

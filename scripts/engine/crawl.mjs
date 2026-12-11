@@ -41,12 +41,12 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { createEngine } from './sf19.mjs'
 import { requestJson } from './http.mjs'
 import { createOutage, formatDuration } from './outage.mjs'
-import { createIdleWait } from './idle.mjs'
+import { createIdleWait, waitUnlessNews } from './idle.mjs'
 import { createSetAside } from './setaside.mjs'
 import { uploadEvaluations, uploadWithRetry } from './upload.mjs'
 import { createMainQueueRecheck, enrichTrainerPositions, fetchTrainerFens, trainerFensUrl } from './enrich.mjs'
 import {
-  targetWorkers, createLoadHistory, nextWorkers, parseCpuPressure, pressureLimit,
+  targetWorkers, createLoadHistory, nextWorkers, parseCpuPressure, pressureLimit, releaseNative,
 } from './pool.mjs'
 import {
   parseProcStat, parseCgroupUsage, otherCoresBetween, presenceCeiling, createOwnWork,
@@ -232,6 +232,13 @@ const REST_MS = Number(process.env.CRAWL_REST_MS ?? 100)
 const IDLE_MS = Number(process.env.CRAWL_IDLE_MS ?? 60_000)
 // The ceiling an unchanged empty queue's wait doubles up to (idle.mjs).
 const IDLE_MAX_MS = Number(process.env.CRAWL_IDLE_MAX_MS ?? 30 * 60_000)
+// How often an idle crawler asks whether an import changed the library. The
+// wait above is right for a queue that has nothing (each ask walks it), and
+// wrong for a game played a minute ago: imported during a thirty-minute wait,
+// it was reviewed in the browser long before the crawler looked up. The signal
+// is one Redis read on the backend, so asking every twenty seconds costs less
+// in a day than a single queue walk.
+const IDLE_SIGNAL_MS = Number(process.env.CRAWL_IDLE_SIGNAL_MS ?? 20_000)
 const BUSY_MS = Number(process.env.CRAWL_BUSY_MS ?? 30_000)
 // How long an empty main queue is trusted while trainer alternatives are still
 // being searched (enrich.mjs, `createMainQueueRecheck`). Each ask of a finished
@@ -579,6 +586,14 @@ const outage = createOutage({ baseMs: BUSY_MS, maxMs: QUEUE_RETRY_MAX_MS })
 const idleWait = createIdleWait({ baseMs: IDLE_MS, maxMs: IDLE_MAX_MS })
 const mainQueueRecheck = createMainQueueRecheck({ recheckMs: TRAINER_MAIN_RECHECK_MS })
 
+/** The token that moves when an import adds work; see `waitUnlessNews`. */
+async function readWorkSignal() {
+  const url = new URL('/api/games/unanalyzed-fens/signal', API)
+  url.searchParams.set('username', USERNAME)
+  const answer = await requestJson(url, { timeoutMs: 5_000, signal: shutdown.signal })
+  return answer.work_signal ?? null
+}
+
 async function fetchBatch() {
   const url = new URL('/api/games/unanalyzed-fens', API)
   url.searchParams.set('username', USERNAME)
@@ -742,9 +757,10 @@ async function upload(items) {
 // simply not handing work to the tail of the pool. A parked engine costs its
 // hash table and its copy of the network -- about 450MB for a wasm engine --
 // and no CPU at all, which is why the ceiling is bounded by CRAWL_MEMORY
-// rather than by the load budget. Tearing engines down instead is not an
-// option worth taking: the wasm build exposes no shutdown, and `quit` on a
-// wasm module aborts it.
+// rather than by the load budget. Tearing a wasm engine down is not an option:
+// the build exposes no shutdown, and `quit` on a wasm module aborts it. A
+// native engine is a process and can simply be closed, which an idle crawler
+// does (`releaseIdleEngines`) so it does not hold their memory all day.
 const ENGINE_KINDS = {
   native: 'native build for this CPU (proved identical to the browser build)',
   'wasm-relaxed-simd': 'the browser wasm build, relaxed SIMD',
@@ -764,6 +780,16 @@ async function poolOf(size) {
     pool.push(engine)
   }
   return pool.slice(0, size)
+}
+
+/**
+ * Close the engines an idle crawler is only holding memory with. `active` is
+ * left alone: it is how many engines the machine allows, not how many exist,
+ * and `poolOf` starts them again when there is work.
+ */
+function releaseIdleEngines() {
+  const released = releaseNative(pool)
+  if (released > 0) log(`nothing to search: closed ${released} idle engine(s) to give their memory back`)
 }
 
 log(`crawling for ${USERNAME}: ${WORKERS_MIN}-${WORKERS_MAX} engine(s) x ${THREADS} thread, ` +
@@ -870,7 +896,17 @@ while (!stopping) {
     const heldBack = held === 0 ? '' : `; ${held} set aside after timeouts, next back in ${formatDuration(unfinished.nextRetryMs())}`
     const waitMs = idleWait.next(`${batch.analyzed_count}/${batch.candidate_count}/${held}`)
     log(`nothing queued; ${batch.analyzed_count}/${batch.candidate_count} positions covered${heldBack}; next look in ${formatDuration(waitMs)}`)
-    await sleep(waitMs)
+    // The first empty look keeps the engines (work often follows within the
+    // minute); once the queue has been empty twice running they are let go.
+    if (waitMs > IDLE_MS) releaseIdleEngines()
+    const news = await waitUnlessNews({
+      waitMs, pollMs: IDLE_SIGNAL_MS, baseline: batch.work_signal,
+      readSignal: readWorkSignal, sleep, stopped: () => stopping,
+    })
+    if (news && !stopping) {
+      log('new games were imported; looking for work now')
+      idleWait.reset()
+    }
     continue
   }
   idleWait.reset()

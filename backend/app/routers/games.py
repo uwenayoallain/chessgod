@@ -1149,6 +1149,20 @@ class _QueueReader:
         return recent_pairs
 
 
+async def queue_work_signal(username: str) -> str:
+    """A token that moves when an import changes what there is to analyse.
+
+    The crawler's wait on an empty queue doubles to thirty minutes, so a game
+    imported while it slept waited up to that long for its first search. The
+    token is the generation of the prefix an import drops with the pool
+    (`invalidate_improvement_caches`), so it moves at the moment the queue can
+    offer the new work and costs one Redis read, no database. Evaluation
+    uploads leave that prefix alone, so the crawler's own work never moves it.
+    """
+    key = await get_shared_cache().versioned_key(f"queue-pool:v2:{username}:")
+    return key.rsplit(":generation:", 1)[-1]
+
+
 async def _store_pool(
     pool_key: str, rebuilt_key: str, pairs: list[_DecisionPairTarget], *, pair_target: int,
 ) -> None:
@@ -1227,6 +1241,14 @@ async def game_coverage(
     return await _QueueReader(session, scope).coverage()
 
 
+@router.get(
+    "/unanalyzed-fens/signal", response_model=dict[str, str], response_class=ORJSONResponse,
+)
+async def unanalyzed_fens_signal(username: str = Query(...)) -> dict[str, str]:
+    """What an idle crawler polls instead of the queue; see `queue_work_signal`."""
+    return {"work_signal": await queue_work_signal(username)}
+
+
 @router.get("/unanalyzed-fens", response_model=dict, response_class=ORJSONResponse)
 @router.post("/unanalyzed-fens", response_model=dict, response_class=ORJSONResponse)
 async def unanalyzed_fens(
@@ -1280,6 +1302,9 @@ async def unanalyzed_fens(
     # Captured before anything is read, so an import landing mid-request
     # cannot be hidden by the marker this request may store.
     empty_key = await cache.versioned_key(f"{pool_base}:empty")
+    # Read before the work is, for the same reason: a crawler that waits on
+    # this token must not be handed one newer than the answer it came with.
+    work_signal = await queue_work_signal(username)
     coverage = await reader.coverage(require_fresh=True)
 
     def respond(
@@ -1297,6 +1322,7 @@ async def unanalyzed_fens(
             "limit": limit,
             "selection_strategy": "phase_balanced_recent_decision_pairs_then_recurrence",
             "selected_decision_pairs_by_phase": selected_pair_counts,
+            "work_signal": work_signal,
         }
 
     # The scope is known to be empty: the exclusions are part of the key, so

@@ -314,9 +314,33 @@ def test_machine_traffic_never_counts_as_a_person_being_here() -> None:
     store = ObservabilityStore()
     store._last_interactive_request_at = datetime.now(UTC) - timedelta(hours=2)
 
-    for path in ("/api/health", "/api/games/unanalyzed-fens", "/api/analysis/evaluations"):
+    for path in (
+        "/api/health",
+        "/api/games/unanalyzed-fens",
+        "/api/games/unanalyzed-fens/signal",
+        "/api/analysis/evaluations",
+    ):
         store.note_interactive_request(path)
         assert store.seconds_since_interactive_request() > 3600, path
+
+
+def test_a_healthy_machine_poll_is_counted_but_not_stored() -> None:
+    """The healthcheck and the idle crawler's signal poll fire around the clock.
+
+    Stored, they were most of the request rows in the table and said nothing;
+    a failing one is still kept, because that is the row somebody will look for.
+    """
+    store = ObservabilityStore()
+    for path in ("/api/health", "/api/health/ready", "/api/games/unanalyzed-fens/signal"):
+        _record_request(store, path=path, status_code=200, duration_ms=1.0)
+    assert list(store._persist_queue) == []
+
+    _record_request(store, path="/api/games/unanalyzed-fens/signal", status_code=500, duration_ms=1.0)
+    _record_request(store, path="/api/games/unanalyzed-fens", status_code=200, duration_ms=1.0)
+    assert [row["path"] for row in store._persist_queue] == [
+        "/api/games/unanalyzed-fens/signal",
+        "/api/games/unanalyzed-fens",
+    ]
 
 
 def test_a_real_request_marks_the_machine_as_attended() -> None:
