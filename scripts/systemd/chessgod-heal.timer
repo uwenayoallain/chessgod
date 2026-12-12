@@ -1,0 +1,13 @@
+[Unit]
+Description=Check every five minutes that the ChessGod stack is still running
+
+[Timer]
+# A check is a few docker inspect calls (0.2s) and does nothing while the
+# stack is healthy or was stopped on purpose.
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=chessgod-heal.service
+
+[Install]
+WantedBy=timers.target

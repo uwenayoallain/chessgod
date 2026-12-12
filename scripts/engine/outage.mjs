@@ -41,9 +41,30 @@ export function formatDuration(ms) {
 // not evidence that the backend is missing, and saying so would send someone to
 // restart a service that is fine.
 const DIAGNOSIS = {
-  down: 'backend is not answering /api/health, so there is no work to take and nowhere to put a result',
+  down: 'backend is not answering /api/health/ready, so there is no work to take and nowhere to put a result',
+  database: 'backend is up but cannot reach its database, so Postgres is what needs starting',
   up: 'backend is healthy, so the queue endpoint itself is failing',
   unknown: 'backend health could not be probed',
+}
+
+/**
+ * Reads the readiness probe's outcome: `null` for an answer, else the error
+ * the request threw.
+ *
+ * The probe used to ask `/api/health`, which answers as soon as the process is
+ * listening. When a full disk took Postgres down, every queue request failed
+ * with a 500 and this log said "backend is healthy, so the queue endpoint
+ * itself is failing" every five minutes for two hours, pointing away from the
+ * one thing that was down. `/api/health/ready` runs a `SELECT 1` and answers
+ * 503 without a database, so that case gets its own name. No HTTP answer at
+ * all (a refused connection, a DNS failure, a timeout) is the backend being
+ * absent; any other status means something is listening, and a backend from
+ * before the readiness route existed answers 404, which reads as up.
+ */
+export function diagnoseProbe(error) {
+  if (error == null) return 'up'
+  if (!error.status) return 'down'
+  return error.status === 503 ? 'database' : 'up'
 }
 
 /**

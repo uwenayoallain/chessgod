@@ -40,7 +40,7 @@ import os from 'node:os'
 import { readFileSync, readdirSync } from 'node:fs'
 import { createEngine } from './sf19.mjs'
 import { requestJson } from './http.mjs'
-import { createOutage, formatDuration } from './outage.mjs'
+import { createOutage, diagnoseProbe, formatDuration } from './outage.mjs'
 import { createIdleWait, waitUnlessNews } from './idle.mjs'
 import { createSetAside } from './setaside.mjs'
 import { uploadEvaluations, uploadWithRetry } from './upload.mjs'
@@ -568,15 +568,12 @@ const EXCLUDE_LIMIT = 512
 // the log say so when that is not enough.
 async function probeBackend() {
   try {
-    await ownWork.around(() => requestJson(new URL('/api/health', API), {
+    await ownWork.around(() => requestJson(new URL('/api/health/ready', API), {
       timeoutMs: 5_000, signal: shutdown.signal,
     }))
-    return 'up'
+    return diagnoseProbe(null)
   } catch (error) {
-    // A refused connection, a DNS failure or a timeout is the backend being
-    // absent. Any HTTP answer at all means something is listening, so the
-    // backend is not what needs restarting.
-    return error.status ? 'up' : 'down'
+    return diagnoseProbe(error)
   }
 }
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Start any ChessGod container Docker gave up restarting (make stack-heal)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/rca/projects/personal/chessgod
+ExecStart=/usr/bin/flock -n %t/chessgod-heal.lock ./scripts/stack_heal.sh
+Nice=10

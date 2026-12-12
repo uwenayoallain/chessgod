@@ -420,7 +420,7 @@ class ObservabilityStore:
             if path in _UNSTORED_WHEN_HEALTHY and status_code < 500:
                 return
 
-            self._persist_queue.append(
+            self._queue_event(
                 {
                     "source": "backend",
                     "kind": "request",
@@ -569,7 +569,7 @@ class ObservabilityStore:
             entry["last_meta"] = meta
             if error:
                 entry["error_count"] += 1
-            self._persist_queue.append(
+            self._queue_event(
                 {
                     "source": "backend",
                     "kind": "background_task",
@@ -633,7 +633,7 @@ class ObservabilityStore:
                 meta=normalized_meta,
                 ts=now,
             )
-            self._persist_queue.append(
+            self._queue_event(
                 {
                     "source": "backend",
                     "kind": "engine",
@@ -736,7 +736,7 @@ class ObservabilityStore:
                         ts=now,
                     )
 
-                self._persist_queue.append(
+                self._queue_event(
                     {
                         "source": "frontend",
                         "kind": kind,
@@ -761,6 +761,19 @@ class ObservabilityStore:
                 accepted += 1
 
         return accepted
+
+    def _queue_event(self, event: dict[str, Any]) -> None:
+        """Queue one event for storage, stamped with when it happened.
+
+        Rows used to take the database's `now()` when they were written. The
+        queue is flushed every few seconds, so that was close enough, until the
+        database was down for two hours: the 266 requests that failed in that
+        time were all stored at the second it came back, which reads as one
+        burst of errors at the recovery and loses when the outage began.
+        Callers hold the lock.
+        """
+        event.setdefault("at", _now_utc())
+        self._persist_queue.append(event)
 
     def _drain_persist_queue(self, max_items: int = 500) -> list[dict[str, Any]]:
         drained: list[dict[str, Any]] = []
@@ -958,6 +971,9 @@ class ObservabilityStore:
                     message=event.get("message"),
                     url=event.get("url"),
                     metadata_json=_dump_meta(event.get("meta")),
+                    # Absent on an event built by hand: the column's default
+                    # (the time of the write) applies.
+                    **({"created_at": event["at"]} if event.get("at") else {}),
                 )
                 for event in events
             ]

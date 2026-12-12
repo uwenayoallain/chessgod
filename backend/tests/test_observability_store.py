@@ -303,6 +303,37 @@ async def test_persistent_snapshot_paginates_recent_events() -> None:
     assert [event["name"] for event in snapshot["recent_events"]] == ["event-1"]
 
 
+@pytest.mark.asyncio
+async def test_an_event_is_stored_with_the_time_it_happened(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A request that failed while the database was down keeps its own time.
+
+    It can only be written once the database is back, which was two hours
+    later the day this was found, and every row took the time of the write.
+    """
+    from sqlalchemy import select
+
+    from app.services import observability
+
+    failed_at = datetime(2026, 12, 12, 10, 3, tzinfo=UTC)
+    monkeypatch.setattr(observability, "_now_utc", lambda: failed_at)
+    store = ObservabilityStore()
+    _record_request(store, path="/api/import/someone/summary", status_code=500, duration_ms=3400.0)
+    monkeypatch.setattr(observability, "_now_utc", lambda: failed_at + timedelta(hours=2))
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    async with session_factory() as session:
+        assert await store.persist_queued_events(session) == 1
+        await session.commit()
+        stored = (await session.execute(select(ObservabilityEvent))).scalars().all()
+    await engine.dispose()
+
+    assert [event.status_code for event in stored] == [500]
+    assert stored[0].created_at.replace(tzinfo=UTC) == failed_at
+
+
 def test_machine_traffic_never_counts_as_a_person_being_here() -> None:
     """The warmup worker runs off this signal, so what feeds it matters.
 

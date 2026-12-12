@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createOutage, formatDuration } from './outage.mjs'
+import { createOutage, diagnoseProbe, formatDuration } from './outage.mjs'
 
 test('durations read as a person would say them', () => {
   assert.equal(formatDuration(0), '0s')
@@ -40,6 +40,20 @@ test('the line names the backend, because that is what a reader has to fix', () 
   const outage = createOutage({ clock: () => 0 })
   assert.match(outage.fail('fetch failed', { backend: 'down' }).message, /backend is not answering/)
   assert.match(outage.fail('HTTP 500', { backend: 'up' }).message, /backend is healthy, so the queue endpoint itself is failing/)
+})
+
+test('a backend that answers without its database is not called healthy', () => {
+  // Postgres down: the queue answers 500 and the readiness probe 503.
+  assert.equal(diagnoseProbe(Object.assign(new Error('HTTP 503'), { status: 503 })), 'database')
+  // No HTTP answer at all is the backend being absent.
+  assert.equal(diagnoseProbe(new Error('fetch failed')), 'down')
+  // An answer, or a backend from before the readiness route existed.
+  assert.equal(diagnoseProbe(null), 'up')
+  assert.equal(diagnoseProbe(Object.assign(new Error('HTTP 404'), { status: 404 })), 'up')
+
+  const line = createOutage({ clock: () => 0 }).fail('HTTP 500', { backend: 'database' }).message
+  assert.match(line, /cannot reach its database/)
+  assert.doesNotMatch(line, /backend is healthy/)
 })
 
 test('a probe that could not run is not reported as a down backend', () => {

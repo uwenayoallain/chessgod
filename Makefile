@@ -1,4 +1,4 @@
-.PHONY: help run up tunnel tunnel-down tunnel-logs down logs build test db-backup db-restore db-backup-schedule db-backup-unschedule offline-page backend-test backend-check frontend-test frontend-check frontend-format frontend-build theory-sync clock-backfill ranking-eval system-audit course-audit triage-measure crawl engine-test repertoire-engine smoke
+.PHONY: help run up tunnel tunnel-down tunnel-logs down logs build test db-backup db-restore db-backup-schedule db-backup-unschedule stack-heal stack-heal-schedule stack-heal-unschedule offline-page backend-test backend-check frontend-test frontend-check frontend-format frontend-build theory-sync clock-backfill ranking-eval system-audit course-audit triage-measure crawl engine-test repertoire-engine smoke
 
 help:
 	@printf "ChessGod commands:\n"
@@ -15,6 +15,8 @@ help:
 	@printf "  make db-backup     Refresh backups/chessgod.dump if the database changed\n"
 	@printf "  make db-restore    Replace the database with backups/chessgod.dump\n"
 	@printf "  make db-backup-schedule  Install the daily 04:30 backup timer (systemd --user)\n"
+	@printf "  make stack-heal    Start any container Docker gave up restarting (a full disk, a failed mount)\n"
+	@printf "  make stack-heal-schedule  Run that check every five minutes (systemd --user)\n"
 	@printf "  make down          Stop the Docker Compose stack\n"
 	@printf "  make logs          Tail service logs\n"
 	@printf "  make build         Build Docker images\n"
@@ -115,7 +117,7 @@ frontend-test:
 # The harness that drives Stockfish outside the browser. Only *.test.mjs --
 # the other files in that folder start an engine when executed.
 engine-test:
-	node --test $(or $(ENGINE_TEST_FILES),"scripts/engine/*.test.mjs" "scripts/cloudflare/*.test.mjs")
+	node --test $(or $(ENGINE_TEST_FILES),"scripts/engine/*.test.mjs" "scripts/cloudflare/*.test.mjs" "scripts/*.test.mjs")
 
 frontend-check:
 	cd frontend && vp check
@@ -208,6 +210,25 @@ db-backup-schedule:
 db-backup-unschedule:
 	systemctl --user disable --now chessgod-backup.timer || true
 	rm -f $(SYSTEMD_USER_DIR)/chessgod-backup.service $(SYSTEMD_USER_DIR)/chessgod-backup.timer
+	systemctl --user daemon-reload
+
+# `restart: unless-stopped` does not retry a restart the daemon itself failed
+# to perform: a full disk left Postgres down for two hours after the room came
+# back. scripts/stack_heal.sh starts exactly those containers, and never one
+# that was stopped by hand or taken down.
+stack-heal:
+	./scripts/stack_heal.sh
+
+stack-heal-schedule:
+	mkdir -p $(SYSTEMD_USER_DIR)
+	cp scripts/systemd/chessgod-heal.service scripts/systemd/chessgod-heal.timer $(SYSTEMD_USER_DIR)/
+	systemctl --user daemon-reload
+	systemctl --user enable --now chessgod-heal.timer
+	systemctl --user list-timers chessgod-heal.timer --no-pager
+
+stack-heal-unschedule:
+	systemctl --user disable --now chessgod-heal.timer || true
+	rm -f $(SYSTEMD_USER_DIR)/chessgod-heal.service $(SYSTEMD_USER_DIR)/chessgod-heal.timer
 	systemctl --user daemon-reload
 
 # The page Cloudflare serves for chess.uwe.rw while the tunnel is down: a
