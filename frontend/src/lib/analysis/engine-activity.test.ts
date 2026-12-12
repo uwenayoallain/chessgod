@@ -15,7 +15,13 @@ describe('describeEngineActivity', () => {
     // The crawler stands down while the machine is busy or hot; that is normal.
     const line = describeEngineActivity({ ...base, minutes_since: 180, stored_last_24h: 23 })
     expect(line?.tone).toBe('neutral')
-    expect(line?.text).toBe('Engine idle since 3 hours ago.')
+    expect(line?.text).toBe('Engine idle for 3 hours.')
+    expect(describeEngineActivity({ ...base, minutes_since: 40 })?.text).toBe(
+      'Engine idle for 40 min.',
+    )
+    expect(describeEngineActivity({ ...base, minutes_since: 62 })?.text).toBe(
+      'Engine idle for 1 hour.',
+    )
   })
 
   it('says nothing about a crawl that stopped days ago or never ran', () => {
