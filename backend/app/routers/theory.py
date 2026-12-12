@@ -17,6 +17,11 @@ from app.models.game_position import GamePosition
 from app.models.opening_family import OpeningFamily
 from app.models.position import Position
 from app.models.position_move import PositionMove
+from app.services.player_moves import (
+    PlayerMove,
+    load_player_candidate_positions,
+    load_player_moves,
+)
 from app.schemas.theory import (
     OpeningQuizPositionOut,
     DeviationOut,
@@ -196,8 +201,13 @@ async def find_representative_deviation_game(
 async def find_representative_deviation_games(
     session: AsyncSession,
     requests: list[tuple[list[PositionMove], dict]],
+    username: str | None = None,
 ) -> list[dict]:
-    """Resolve representative games for all deviations with one bounded query."""
+    """Resolve representative games for all deviations with one bounded query.
+
+    With a player named, the game is one of theirs: the row opens it on the
+    board as "your game", and the newest game with that move could be anyone's.
+    """
 
     request_targets: list[tuple[int, int, str] | None] = []
     for moves, user_top_move in requests:
@@ -239,6 +249,8 @@ async def find_representative_deviation_games(
         )
         .join(GamePosition, GamePosition.game_id == Game.id)
     )
+    if username:
+        matches = matches.where(Game.username == username)
     if session.get_bind().dialect.name == "postgresql":
         # A relation of targets lets Postgres probe the composite index without
         # planning a separate bitmap scan for each tuple.
@@ -291,18 +303,27 @@ async def find_representative_deviation_games(
 @router.get("/compare", response_model=TheoryComparisonOut)
 async def theory_compare(
     fen: str = Query(...),
+    username: str | None = None,
     session: AsyncSession = Depends(get_db),
 ) -> TheoryComparisonOut:
     position = await load_position_by_fen(session, fen)
-    user_moves = []
+    user_moves: list[PositionMove] | list[PlayerMove] = []
     master_data = empty_master_data()
     color = "white"
     data_state = "missing"
     if position is not None:
-        user_moves = await load_moves_for_position(session, position.id)
-        color = "white" if user_moves and user_moves[0].is_white_move else "black"
-        data_state = master_data_state(position, user_moves)
-        master_data = get_local_master_data(position, user_moves)
+        # The library's rows carry the master data, which is the same whoever
+        # asks. Their game counts span every imported account, so "your moves"
+        # is counted from the player's own games when one is named.
+        library_moves = await load_moves_for_position(session, position.id)
+        color = "white" if library_moves and library_moves[0].is_white_move else "black"
+        data_state = master_data_state(position, library_moves)
+        master_data = get_local_master_data(position, library_moves)
+        user_moves = (
+            await load_player_moves(session, position.id, username)
+            if username
+            else library_moves
+        )
 
     book_moves = await asyncio.to_thread(get_common_book_moves, fen)
     combined_master_moves: list[dict] = []
@@ -429,13 +450,18 @@ async def theory_deviations(
     color: str = Query(..., pattern="^(white|black)$"),
     min_games: int = Query(5, ge=1),
     limit: Annotated[int, Query(ge=1, le=5_000)] = DEFAULT_CANDIDATE_POSITION_LIMIT,
+    username: str | None = None,
     session: AsyncSession = Depends(get_db),
 ) -> list[DeviationOut]:
     # Serve the last list while refreshed game and master data are compared.
     suffix = f"{color}:{min_games}:{limit}"
+    if username:
+        suffix = f"player:{username.lower()}:{suffix}"
 
     async def compute(db: AsyncSession) -> list[dict]:
-        found = await _find_deviations(db, color=color, min_games=min_games, limit=limit)
+        found = await _find_deviations(
+            db, color=color, min_games=min_games, limit=limit, username=username
+        )
         return [deviation.model_dump(mode="json") for deviation in found]
 
     payload = await stale_while_revalidate(
@@ -452,19 +478,38 @@ _DEVIATIONS_TTL_SECONDS = 300.0
 
 
 async def _find_deviations(
-    session: AsyncSession, *, color: str, min_games: int, limit: int
+    session: AsyncSession,
+    *,
+    color: str,
+    min_games: int,
+    limit: int,
+    username: str | None = None,
 ) -> list[DeviationOut]:
-    candidates = await load_candidate_positions(
-        session, color=color, min_games=min_games, limit=limit
-    )
+    # (position, the library's moves from it, the move to compare with the book)
+    candidates: list[tuple[Position, list[PositionMove], PositionMove | PlayerMove]]
+    if username:
+        # The player's own most-played move at each position they chose a move
+        # in. The library's counters span every imported account and both
+        # sides of the board, so its "top move" could be another player's, or
+        # what this player's opponents play against them.
+        candidates = await load_player_candidate_positions(
+            session, username=username, color=color, min_games=min_games, limit=limit
+        )
+    else:
+        candidates = [
+            (position, moves, moves[0])
+            for position, moves in await load_candidate_positions(
+                session, color=color, min_games=min_games, limit=limit
+            )
+        ]
     deviations: list[DeviationOut] = []
     representative_requests: list[tuple[list[PositionMove], dict]] = []
 
-    for position, moves in candidates:
+    for position, moves, top_move in candidates:
         data_state = master_data_state(position, moves)
         if data_state == "missing":
             continue
-        user_top = serialize_user_move(moves[0], color)
+        user_top = serialize_user_move(top_move, color)
         master_data = build_local_master_data(position, moves)
         master_moves = [
             serialize_master_move(move, color) for move in master_data.get("moves", [])
@@ -486,7 +531,7 @@ async def _find_deviations(
             representative_requests.append((moves, user_top))
 
     representatives = await find_representative_deviation_games(
-        session, representative_requests
+        session, representative_requests, username=username
     )
     return [
         deviation.model_copy(update=representative)

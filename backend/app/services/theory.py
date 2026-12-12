@@ -14,6 +14,7 @@ from app.models.external_sync_state import ExternalSyncState
 from app.models.opening_family import OpeningFamily
 from app.models.position import Position
 from app.models.position_move import PositionMove
+from app.services.player_moves import PlayerMove
 from app.services.observability import get_observability_store
 from app.services.pgn_parser import ParsedGame
 
@@ -216,7 +217,7 @@ async def load_moves_for_position(session: AsyncSession, position_id: int) -> li
     return list(result.scalars().all())
 
 
-def serialize_user_move(move: PositionMove, color: str) -> dict:
+def serialize_user_move(move: PositionMove | PlayerMove, color: str) -> dict:
     total_games = max(move.game_count, 1)
     win_count = move.white_wins if color == "white" else move.black_wins
     return {

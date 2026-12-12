@@ -10687,7 +10687,7 @@ button.sparring__game:disabled {
 
 /* In a narrow sidebar the buttons go under the sentence instead of squeezing it. */
 .study-fix-row__text {
-  flex: 1 1 11rem;
+  flex: 1 1 18rem;
   min-width: 0;
 }
 

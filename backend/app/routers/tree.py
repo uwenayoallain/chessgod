@@ -26,6 +26,7 @@ async def get_position_tree(
     fen: str = Query(...),
     color: str = Query("both", pattern="^(white|black|both)$"),
     time_class: str | None = None,
+    username: str | None = None,
     session: AsyncSession = Depends(get_db),
 ) -> TreeNodeOut:
     result = await session.execute(select(Position).where(Position.fen == fen))
@@ -36,6 +37,10 @@ async def get_position_tree(
         )
 
     game_join_filters = []
+    # The library holds every imported account. Without the player, "your
+    # games from here" was everyone's: 25,306 for a player with 4,411.
+    if username:
+        game_join_filters.append(Game.username == username)
     if color != "both":
         game_join_filters.append(Game.user_color == color)
     time_filter = time_class_condition(Game.time_class, time_class)
@@ -44,7 +49,8 @@ async def get_position_tree(
 
     # Fast path: when there are no per-game filters, tree_builder keeps
     # Position.total_games / white_wins / draws / black_wins accurate via
-    # upsert, so we skip both aggregate JOIN queries entirely.
+    # upsert, so we skip both aggregate JOIN queries entirely. Those counters
+    # span every player, so a request that names one never takes it.
     if not game_join_filters:
         total_games = position.total_games or 0
         white_wins = position.white_wins or 0
@@ -229,6 +235,7 @@ async def get_games_for_position(
     fen: str = Query(...),
     page: Annotated[int, Query(ge=1)] = 1,
     per_page: Annotated[int, Query(ge=1, le=200)] = 50,
+    username: str | None = None,
     session: AsyncSession = Depends(get_db),
 ) -> GameListOut:
     position_id = await session.scalar(select(Position.id).where(Position.fen == fen))
@@ -245,13 +252,16 @@ async def get_games_for_position(
         .where(GamePosition.game_id == Game.id, GamePosition.position_id == position_id)
         .exists()
     )
-    total = await session.scalar(select(func.count()).select_from(Game).where(visits_position))
+    scope = [visits_position]
+    if username:
+        scope.append(Game.username == username)
+    total = await session.scalar(select(func.count()).select_from(Game).where(*scope))
     # Ids first: the sort then carries two narrow columns instead of every
     # matching game's PGN.
     game_ids = (
         await session.execute(
             select(Game.id)
-            .where(visits_position)
+            .where(*scope)
             .order_by(Game.played_at.desc(), Game.id.desc())
             .offset((page - 1) * per_page)
             .limit(per_page)

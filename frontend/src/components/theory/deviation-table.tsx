@@ -8,6 +8,14 @@ import { BEST_MOVE_ARROW_COLOR, THREAT_ARROW_COLOR } from '@/lib/analysis/board-
 import { sanToUci } from '@/lib/chess-utils'
 import { STARTING_FEN, useAppStore } from '@/store/app-store'
 
+/**
+ * The server's `move_number` is the ply the move was played on, and the table
+ * printed it as the move: the Italian's 3.Bc4 read "5".
+ */
+export function moveOfPly(ply: number) {
+  return Math.max(1, Math.ceil(ply / 2))
+}
+
 function formatWinRate(rate: number | null | undefined) {
   if (rate == null) {
     return 'n/a'
@@ -147,7 +155,7 @@ export function DeviationTable({
                   >
                     <td className="table__num">
                       <button
-                        aria-label={`Show move ${deviation.move_number} on the board: you play ${deviation.user_top_move.san}, masters play ${deviation.master_top_move.san}`}
+                        aria-label={`Show move ${moveOfPly(deviation.move_number)} on the board: you play ${deviation.user_top_move.san}, masters play ${deviation.master_top_move.san}`}
                         className="button button--ghost"
                         onClick={(event) => {
                           // The row hears the click too; once is enough.
@@ -156,7 +164,7 @@ export function DeviationTable({
                         }}
                         type="button"
                       >
-                        {deviation.move_number}
+                        {moveOfPly(deviation.move_number)}
                       </button>
                     </td>
                     <td>

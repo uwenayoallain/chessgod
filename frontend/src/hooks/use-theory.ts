@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-errors'
+import { useAppStore } from '@/store/app-store'
 
 export type TheoryMove = {
   san: string
@@ -34,14 +35,19 @@ export type TheoryDeviation = {
   representative_user_result?: string | null
 }
 
-/** One cache entry per position, shared by the Theory panel, book markers and the sparring opponent. */
-export function theoryQuery(fen: string) {
+/**
+ * One cache entry per position and player, shared by the Theory panel, book
+ * markers and the sparring opponent. The master moves are the same for
+ * everyone; "your moves" are counted from the named player's games, because
+ * the library holds every imported account.
+ */
+export function theoryQuery(fen: string, username = useAppStore.getState().username) {
   return {
-    queryKey: ['theory', fen] as const,
+    queryKey: ['theory', fen, username] as const,
     queryFn: async ({ signal }: { signal?: AbortSignal }) => {
       const response = await api.get<TheoryComparison>('/api/theory/compare', {
         signal,
-        params: { fen },
+        params: { fen, username: username ?? undefined },
       })
       return response.data
     },
@@ -51,8 +57,9 @@ export function theoryQuery(fen: string) {
 
 export function useTheory(fen: string, options?: { enabled?: boolean }) {
   const enabled = options?.enabled ?? true
+  const username = useAppStore((state) => state.username)
   const query = useQuery({
-    ...theoryQuery(fen),
+    ...theoryQuery(fen, username),
     enabled: enabled && Boolean(fen),
     placeholderData: keepPreviousData,
   })
@@ -71,12 +78,13 @@ export function useTheory(fen: string, options?: { enabled?: boolean }) {
 }
 
 export function useTheoryDeviations(color: 'white' | 'black', minGames = 2) {
+  const username = useAppStore((state) => state.username)
   const query = useQuery({
-    queryKey: ['theory-deviations', color, minGames],
+    queryKey: ['theory-deviations', color, minGames, username],
     queryFn: async ({ signal }) => {
       const response = await api.get<TheoryDeviation[]>('/api/theory/deviations', {
         signal,
-        params: { color, min_games: minGames },
+        params: { color, min_games: minGames, username: username ?? undefined },
       })
       return response.data
     },

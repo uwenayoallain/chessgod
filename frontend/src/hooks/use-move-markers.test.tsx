@@ -12,6 +12,7 @@ import { useSparStore } from '@/store/spar-store'
 import { useGameReview } from './use-game-line'
 import { annotateLine, shareAnnotations } from './use-move-annotations'
 import { currentMoveLabel, useMoveMarkers } from './use-move-markers'
+import { theoryQuery } from './use-theory'
 
 afterEach(() => {
   cleanup()
@@ -105,7 +106,7 @@ function renderWithBook(square: string, masterMoves: unknown[]) {
   })
   // Seed the cache the Theory panel fills, which is the point of sharing it:
   // marking the board must not cost a second request.
-  client.setQueryData(['theory', START], {
+  client.setQueryData(theoryQuery(START).queryKey, {
     fen: START,
     user_moves: [],
     master_moves: masterMoves,
@@ -143,7 +144,7 @@ describe('book move markers', () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0, staleTime: Infinity } },
     })
-    client.setQueryData(['theory', START], {
+    client.setQueryData(theoryQuery(START).queryKey, {
       fen: START,
       user_moves: [],
       master_moves: [{ san: 'e4', uci: 'e2e4', game_count: 60, win_rate: 0.32 }],

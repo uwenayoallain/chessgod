@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
 import { getApiErrorMessage } from '@/lib/api-errors'
+import { useAppStore } from '@/store/app-store'
 
 export type TreeMove = {
   san: string
@@ -29,12 +30,20 @@ export function useOpeningTree(
   color: 'white' | 'black' | 'both',
   timeClass: string | null,
 ) {
+  // The library holds every imported account, so the tree is asked for one
+  // player's games: unnamed, "your games from here" counted everyone's.
+  const username = useAppStore((state) => state.username)
   const query = useQuery({
-    queryKey: ['opening-tree', fen, color, timeClass],
+    queryKey: ['opening-tree', fen, color, timeClass, username],
     queryFn: async ({ signal }) => {
       const response = await api.get<TreeNode>('/api/tree/position', {
         signal,
-        params: { fen, color, time_class: timeClass ?? undefined },
+        params: {
+          fen,
+          color,
+          time_class: timeClass ?? undefined,
+          username: username ?? undefined,
+        },
       })
       return response.data
     },
