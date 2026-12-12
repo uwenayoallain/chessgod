@@ -8,7 +8,7 @@ import { useAnalysisProgress } from '@/hooks/use-analysis-progress'
 import { useImprovementPlan } from '@/hooks/use-improvement'
 import { describeEngineActivity, type EngineActivity } from '@/lib/analysis/engine-activity'
 import { describePhaseSkew, summarizePhaseCoverage } from '@/lib/analysis/phase-coverage'
-import { formatDuration } from '@/lib/analysis/progress-rate'
+import { formatEstimate } from '@/lib/analysis/progress-rate'
 import { GAME_REVIEW_DEPTH } from '@/lib/analysis/review-depth'
 import { api } from '@/lib/api'
 import {
@@ -146,11 +146,11 @@ export function EngineAnalyzeBatch({
   const remaining = coverage?.missing_count ?? 0
   const libraryEta =
     progress.perMinute && progress.perMinute > 0 && remaining > 0
-      ? formatDuration((remaining / progress.perMinute) * 60)
+      ? formatEstimate((remaining / progress.perMinute) * 60)
       : null
   const remainingLabel =
     remaining > 0
-      ? `${remaining.toLocaleString()} positions left to analyze${libraryEta ? `, about ${libraryEta} at this rate` : ''}.`
+      ? `${remaining.toLocaleString()} positions left to analyze${libraryEta ? `, ${libraryEta} at this rate` : ''}.`
       : '\u00a0'
 
   async function queueNextImportedGameBatch(signal: AbortSignal) {

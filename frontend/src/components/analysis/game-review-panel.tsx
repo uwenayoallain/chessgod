@@ -19,7 +19,7 @@ import {
   type SideAccuracy,
 } from '@/lib/analysis/game-review'
 import type { ReplayMoveAnnotation } from '@/lib/analysis/replay-annotations'
-import { formatDuration } from '@/lib/analysis/progress-rate'
+import { formatEstimate } from '@/lib/analysis/progress-rate'
 import { useAnalysisProgress } from '@/hooks/use-analysis-progress'
 import { useAnalyzeLine } from '@/hooks/use-analyze-line'
 import { postTrainingEvent, useApplyReward } from '@/hooks/use-training'
@@ -392,7 +392,7 @@ export function GameReviewPanel({
               <p className="review-progress">
                 Analyzing {progress.completed} of {progress.total}
                 {progress.etaSeconds != null
-                  ? `, about ${formatDuration(progress.etaSeconds)} left`
+                  ? `, ${formatEstimate(progress.etaSeconds)} left`
                   : null}
               </p>
             ) : !coverage.complete ? (

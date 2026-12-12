@@ -77,6 +77,54 @@ describe('runReviewPool', () => {
     }
   })
 
+  it('never searches a position that was answered while it waited', async () => {
+    const { made, create } = fakeEngines()
+    const jobs = Array.from({ length: 6 }, (_, i) => ({ fen: `fen-${i}`, depth: 18 }))
+    // The server delivers three positions once the first search is back.
+    const served = new Set<string>()
+    const results: string[] = []
+    const asked: string[] = []
+    await runReviewPool({
+      jobs,
+      size: 1,
+      create,
+      hash: 16,
+      signal: new AbortController().signal,
+      skip: (job) => {
+        asked.push(job.fen)
+        return served.has(job.fen)
+      },
+      onResult: (job) => {
+        results.push(job.fen)
+        if (results.length === 1) ['fen-4', 'fen-2', 'fen-0'].forEach((fen) => served.add(fen))
+      },
+    })
+    // One engine walks the game backwards; the served ones are passed over,
+    // neither searched nor reported, and the run still ends.
+    expect(made[0].searched).toEqual(['fen-5', 'fen-3', 'fen-1'])
+    expect(results).toEqual(['fen-5', 'fen-3', 'fen-1'])
+    expect(asked).toEqual(['fen-5', 'fen-4', 'fen-3', 'fen-2', 'fen-1', 'fen-0'])
+    expect(made[0].destroy).toHaveBeenCalledOnce()
+  })
+
+  it('ends at once when every position was answered before it started', async () => {
+    const { made, create } = fakeEngines()
+    const jobs = Array.from({ length: 4 }, (_, i) => ({ fen: `fen-${i}`, depth: 18 }))
+    const results: string[] = []
+    await runReviewPool({
+      jobs,
+      size: 2,
+      create,
+      hash: 16,
+      signal: new AbortController().signal,
+      skip: () => true,
+      onResult: (job) => results.push(job.fen),
+    })
+    expect(results).toEqual([])
+    expect(made.flatMap((engine) => engine.searched)).toEqual([])
+    for (const engine of made) expect(engine.destroy).toHaveBeenCalledOnce()
+  })
+
   it('never starts more engines than there are positions', async () => {
     const { made, create } = fakeEngines()
     await runReviewPool({

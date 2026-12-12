@@ -521,6 +521,39 @@ function takePriorityReviewJob(): ReviewJob | null {
   }
 }
 
+/**
+ * The positions the running game review still owes: waiting for an engine, or
+ * on one now. The page asks the server about these while the review runs
+ * (`startReviewPickup`), because the crawler is usually searching the same game.
+ */
+export function pendingReviewFens(): string[] {
+  return reviewAbort ? [...reviewDepthByFen.keys()] : []
+}
+
+/**
+ * A review position whose answer arrived while it waited for an engine: the
+ * crawler searched it and the page hydrated the stored row. It counts as done
+ * without a search here. A just-imported game used to be searched twice at
+ * once, by the crawler and by this pool, each ignoring what the other had
+ * finished; on a phone the pool is several times slower than the crawler, so
+ * most of its searches were of positions the server already held.
+ */
+function skipServedReviewJob(job: ReviewJob) {
+  const { fen } = job
+  if (!reviewDepthByFen.has(fen) || !reviewCovers(fen, job.depth)) return false
+  reviewDepthByFen.delete(fen)
+  useEngineStore.setState((s) => ({
+    replayQueueCompleted: completeReplayJob({
+      completed: s.replayQueueCompleted,
+      total: s.replayQueueTotal,
+    }).completed,
+  }))
+  // Like a result of the pool's own, it is what the board shows for the
+  // position it stands on: the board search waits for the review.
+  if (useAppStore.getState().currentFen === fen && activeFen !== fen) setCurrentFromCache(fen)
+  return true
+}
+
 async function runGameReview(jobs: AnalysisJob[]) {
   const previous = reviewRun
   abortGameReview()
@@ -553,6 +586,7 @@ async function runGameReview(jobs: AnalysisJob[]) {
         reviewEngines.release(reviewEngine, healthy && !failedReviewEngines.has(reviewEngine))
       },
       priority: takePriorityReviewJob,
+      skip: skipServedReviewJob,
       onResult: (job, lines) => recordReviewResult(job.fen, lines, !priorityServed.has(job.fen)),
     })
   } catch (error) {

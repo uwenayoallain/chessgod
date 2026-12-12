@@ -34,6 +34,15 @@ export function estimateRate({
 }
 
 /**
+ * The same duration as an estimate: "about 3 min". "Under a minute" is already
+ * one, and with "about" in front the review read "about under a minute left".
+ */
+export function formatEstimate(seconds: number): string {
+  const duration = formatDuration(seconds)
+  return Number.isFinite(seconds) && seconds >= 60 ? `about ${duration}` : duration
+}
+
+/**
  * A duration a person can act on. Anything past a couple of days stops being a
  * number worth reading precisely and becomes a reason to do something else.
  */

@@ -6,6 +6,7 @@ import { useAppStore } from './app-store'
 import {
   getEngineThreadCount,
   MAX_ANALYSIS_CACHE_ENTRIES,
+  pendingReviewFens,
   REVIEW_WARM_MS,
   trimAnalysisCache,
   useEngineStore,
@@ -859,6 +860,45 @@ describe('the main engine lent to a game review', () => {
       expect(POSITIONS.every((fen) => state.analysisByFen[fen])).toBe(true)
       expect(destroyed).not.toContain(main)
       expect(useEngineStore.getState().isReady).toBe(true)
+    } finally {
+      await teardown()
+    }
+  })
+
+  it('counts a position the server answered mid-review as done, without searching it', async () => {
+    const { pending, play, settle } = await setup()
+    try {
+      await useEngineStore.getState().queueReplayAnalysis(POSITIONS, { depth: 20 })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(pendingReviewFens().sort()).toEqual([...POSITIONS].sort())
+      // Two engines are searching; the other two positions wait their turn.
+      const searching = pending.map((search) => search.fen)
+      const waiting = POSITIONS.filter((fen) => !searching.includes(fen))
+      expect(waiting).toHaveLength(2)
+
+      // The crawler stores one of the waiting positions and the page reads it.
+      const served = waiting[0]
+      useEngineStore.getState().hydrateAnalysisCache({
+        [served]: {
+          depth: 20,
+          eval_cp: 31,
+          eval_mate: null,
+          best_move_uci: REPLY[POSITIONS.indexOf(served)],
+          pv_uci: REPLY[POSITIONS.indexOf(served)],
+          multipv_rank: 1,
+          engine: 'stockfish-19',
+        },
+      })
+
+      await finishAll(pending, settle)
+      const state = useEngineStore.getState()
+      expect(play.mock.calls.map(([fen]) => fen)).not.toContain(served)
+      expect(play).toHaveBeenCalledTimes(3)
+      expect(state.replayQueueActive).toBe(false)
+      expect(state.replayQueueCompleted).toBe(POSITIONS.length)
+      expect(POSITIONS.every((fen) => state.analysisByFen[fen])).toBe(true)
+      expect(state.analysisByFen[served].persisted).toBe(true)
+      expect(pendingReviewFens()).toEqual([])
     } finally {
       await teardown()
     }

@@ -178,6 +178,11 @@ const BROKEN = Symbol('broken')
  * takes the next position of its own stretch: a position the player has just
  * stepped onto is searched by the next warm engine rather than after the
  * whole game. It returns null when there is nothing more urgent.
+ *
+ * `skip` is asked about each position as an engine is about to take it, and a
+ * position it claims is not searched and not reported: the caller has its
+ * answer from somewhere else (the server's crawler stored it while it waited
+ * here) and accounts for it itself. A search already running is left alone.
  */
 export async function runReviewPool({
   jobs,
@@ -191,6 +196,7 @@ export async function runReviewPool({
   movetimeMs,
   minDepth = MIN_TRUSTED_DEPTH,
   priority,
+  skip,
   onResult,
 }: {
   jobs: ReviewJob[]
@@ -204,6 +210,7 @@ export async function runReviewPool({
   movetimeMs?: number
   minDepth?: number
   priority?: () => ReviewJob | null
+  skip?: (job: ReviewJob) => boolean
   onResult: (job: ReviewJob, lines: UCIInfo[] | null) => void
 }) {
   // An engine asked back before the run even starts is returned untouched.
@@ -362,6 +369,7 @@ export async function runReviewPool({
       while (!run.signal.aborted && !slot.revoked) {
         const job = priority?.() ?? takeJob(chunks, slot.index)
         if (!job) return
+        if (skip?.(job)) continue
         const lines = await review(slot, job)
         if (run.signal.aborted) return
         if (lines === REQUEUE) {

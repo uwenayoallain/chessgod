@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 
 import { prefetchBookPlies } from '@/lib/analysis/book-moves'
 import { GAME_REVIEW_DEPTH, MIN_TRUSTED_DEPTH } from '@/lib/analysis/review-depth'
+import { runReviewPickup } from '@/lib/analysis/review-pickup'
 import { api } from '@/lib/api'
 import { useTrainingLine, type WorkspaceGame } from '@/hooks/use-workspace-data'
-import { useEngineStore } from '@/store/engine-store'
+import { pendingReviewFens, useEngineStore } from '@/store/engine-store'
 import { STARTING_FEN, useAppStore, type ReplayMove } from '@/store/app-store'
 import type { PersistedEngineAnalysis } from '@/store/engine-store'
 import { parsePgnToReplay } from '@/lib/chess-utils'
@@ -84,9 +85,33 @@ export function useBoardWorkspace({
           }
         }),
       )
-      if (!isStale()) {
-        void useEngineStore.getState().queueReplayAnalysis(uniqueFens, { depth: GAME_REVIEW_DEPTH })
-      }
+      if (isStale()) return
+      const queued = await useEngineStore
+        .getState()
+        .queueReplayAnalysis(uniqueFens, { depth: GAME_REVIEW_DEPTH })
+      if (!queued || isStale()) return
+      // The crawler is usually on a just-imported game too: take what it
+      // stores while the review runs, so no position is searched twice.
+      const ofThisGame = new Set(uniqueFens)
+      void runReviewPickup<PersistedEngineAnalysis>({
+        pending: () => pendingReviewFens().filter((fen) => ofThisGame.has(fen)),
+        stopped: isStale,
+        fetchRows: async (fens) => {
+          const response = await api.get<Record<string, PersistedEngineAnalysis>>(
+            '/api/analysis/evaluations',
+            {
+              params: {
+                fens: fens.join(','),
+                min_depth: MIN_TRUSTED_DEPTH,
+                prefer_depth: GAME_REVIEW_DEPTH,
+              },
+            },
+          )
+          return response.data
+        },
+        hydrate: (rows) => useEngineStore.getState().hydrateAnalysisCache(rows),
+        batch: EVALUATION_BATCH,
+      })
     })()
     void prefetchBookPlies({
       fenHistory,

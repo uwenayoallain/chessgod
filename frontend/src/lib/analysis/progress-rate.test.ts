@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 
-import { estimateRate, formatDuration } from './progress-rate'
+import { estimateRate, formatDuration, formatEstimate } from './progress-rate'
 
 describe('estimateRate', () => {
   it('derives a rate from completions over elapsed time', () => {
@@ -35,6 +35,12 @@ describe('estimateRate', () => {
 })
 
 describe('formatDuration', () => {
+  it('says "about" only in front of a number', () => {
+    expect(formatEstimate(20)).toBe('under a minute')
+    expect(formatEstimate(200)).toBe('about 3 min')
+    expect(formatEstimate(Number.NaN)).toBe('unknown')
+  })
+
   it('does not pretend to precision under a minute', () => {
     expect(formatDuration(20)).toBe('under a minute')
   })
