@@ -1,7 +1,8 @@
+import { resolve } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, lazyPlugins } from 'vite-plus'
 import react from '@vitejs/plugin-react'
-import { isContentNamed } from './scripts/content-named'
+import { isContentNamed, isKeptFile } from './scripts/content-named'
 
 const serverOptions = {
   // Vite refuses requests for any host it does not know, so the public
@@ -47,30 +48,33 @@ export default defineConfig({
       // every first download came up the laptop's own uplink (65s measured).
       name: 'immutable-assets',
       configurePreviewServer(server) {
+        const served = resolve(server.config.root, server.config.build.outDir)
         server.middlewares.use((req, res, next) => {
           if (isContentNamed(req.url)) {
+            // Decided by the file, not by the answer: a name with no file
+            // behind it falls back to index.html with a 200, and Cloudflare's
+            // revalidation of that is a 304 with no content type, which got
+            // the year-long header and pinned the app's HTML under a missing
+            // network's name at the edge. A missing name is "no-store", so
+            // neither a browser nor the edge holds what stands in for it.
+            const cacheControl = isKeptFile(served, req.url)
+              ? 'public, max-age=31536000, immutable'
+              : 'no-store'
             const writeHead = res.writeHead.bind(res)
             res.writeHead = ((statusCode: number, ...rest: unknown[]) => {
-              const headers = rest.find(
-                (value): value is Record<string, unknown> =>
-                  value != null && typeof value === 'object' && !Array.isArray(value),
-              )
-              const typeHeader =
-                Object.entries(headers ?? {}).find(
-                  ([key]) => key.toLowerCase() === 'content-type',
-                )?.[1] ?? res.getHeader('content-type')
-              const type = typeof typeHeader === 'string' ? typeHeader : ''
-              // A chunk that no longer exists falls back to index.html with a
-              // 200; caching that for a year would break the stale-build reload.
-              if (statusCode < 400 && !type.includes('text/html')) {
+              if (statusCode < 400) {
                 // sirv passes its own Cache-Control in the headers object,
                 // which would win over a header set beforehand.
+                const headers = rest.find(
+                  (value): value is Record<string, unknown> =>
+                    value != null && typeof value === 'object' && !Array.isArray(value),
+                )
                 if (headers) {
                   for (const key of Object.keys(headers)) {
                     if (key.toLowerCase() === 'cache-control') delete headers[key]
                   }
                 }
-                res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+                res.setHeader('Cache-Control', cacheControl)
               }
               return (writeHead as (...args: unknown[]) => typeof res)(statusCode, ...rest)
             }) as typeof res.writeHead
