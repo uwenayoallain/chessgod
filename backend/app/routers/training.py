@@ -310,9 +310,8 @@ async def threat_set(
         ],
         datetime.now(UTC),
     )
-    served = await _served_recently(session, username, "threat_set")
+    served = await _served_recently(session, username, "threat_shown")
     picked = threats.pick_set(pool, exclude=resting, due=due, served=served, seed=seed)
-    await _record_set(session, username, "threat_set", picked)
     # The punishment stays on the server until the move is played: the page
     # only learns it from the answer it is scored with.
     questions = [
@@ -323,7 +322,7 @@ async def threat_set(
 
 
 async def _served_recently(session: AsyncSession, username: str, kind: str) -> set[int]:
-    """Positions shown in a set lately: they wait their turn rather than coming straight back."""
+    """Positions put on the board lately: they wait their turn rather than coming straight back."""
     now = datetime.now(UTC)
     rows = (
         await session.execute(
@@ -335,18 +334,53 @@ async def _served_recently(session: AsyncSession, username: str, kind: str) -> s
         )
     ).all()
     return threats.served_recently(
-        [(detail.get("position_ids", []), created_at) for detail, created_at in rows if detail], now,
+        [([detail["position_id"]], created_at) for detail, created_at in rows if detail and "position_id" in detail],
+        now,
     )
 
 
-async def _record_set(session: AsyncSession, username: str, kind: str, picked: list[dict]) -> None:
-    """Remember the set shown (no XP), so an unanswered position is not asked again tomorrow."""
-    if not picked:
-        return
+class ShownIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    position_id: int
+
+
+async def _record_shown(session: AsyncSession, payload: ShownIn, kind: str, pool: list[dict]) -> dict:
+    """Remember one position the page put on the board (no XP).
+
+    Asking for a set used to record all ten of its positions as shown, in the
+    GET itself. Anything that read the endpoint therefore used up the player's
+    newest positions for `SERVED_REST` without a person seeing one: the smoke
+    script, a timing check with curl, a test session. On 2026-12-12 that was
+    244 of saint_uwe's Blunder Check positions and 43 of Punish it, with no
+    answer since November, and the next Punish it set came from October games
+    while the week's own waited. Reading a set records nothing now; the page
+    says which position it is showing, as it shows it, so a set left after
+    three positions keeps the other seven for next time too. Once a day per
+    position, and only for a position in the player's pool.
+    """
+    if not any(entry["position_id"] == payload.position_id for entry in pool):
+        return {"recorded": False}
+    day = datetime.now(UTC).date().isoformat()
     await training.award(
-        session, username, kind, detail={"position_ids": [item["position_id"] for item in picked]},
+        session, payload.username, kind, detail={"position_id": payload.position_id},
+        request_id=f"shown:{kind}:{payload.position_id}:{day}",
     )
     await session.commit()
+    return {"recorded": True}
+
+
+@router.post("/threats/shown")
+async def threat_shown(payload: ShownIn, session: AsyncSession = Depends(get_db)) -> dict:
+    """A Blunder Check position is on the player's board."""
+    pool = await threats.cached_threat_pool(session, payload.username)
+    return await _record_shown(session, payload, "threat_shown", pool)
+
+
+@router.post("/punish/shown")
+async def punish_shown(payload: ShownIn, session: AsyncSession = Depends(get_db)) -> dict:
+    """A Punish it position is on the player's board."""
+    pool = await threats.cached_punish_pool(session, payload.username)
+    return await _record_shown(session, payload, "punish_shown", pool)
 
 
 @router.get("/threats/overview")
@@ -581,9 +615,8 @@ async def punish_set(
         ],
         datetime.now(UTC),
     )
-    served = await _served_recently(session, username, "punish_set")
+    served = await _served_recently(session, username, "punish_shown")
     picked = threats.pick_set(pool, exclude=resting, due=due, served=served, seed=seed)
-    await _record_set(session, username, "punish_set", picked)
     # The answer stays on the server until the move is played.
     questions = [
         {key: value for key, value in item.items() if key not in ("answer_uci", "answer_san")}

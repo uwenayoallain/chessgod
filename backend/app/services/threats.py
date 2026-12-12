@@ -304,7 +304,7 @@ def _across_games(items: list[dict], count: int) -> list[dict]:
 
 
 def served_recently(sets: list[tuple[list[int], datetime]], now: datetime) -> set[int]:
-    """Positions shown in a set inside SERVED_REST, whatever became of them."""
+    """Positions shown inside SERVED_REST, whatever became of them."""
     shown: set[int] = set()
     for position_ids, when in sets:
         when = when if when.tzinfo else when.replace(tzinfo=UTC)

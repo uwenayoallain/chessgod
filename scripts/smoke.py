@@ -2,7 +2,7 @@
 
 A page-per-chip workspace means each surface fetches on first view, so one
 broken endpoint is a page that quietly fails for whoever opens it. This asks
-all of them, cold then warm, and exits non-zero if any fails — the check to
+all of them, cold then warm, and exits non-zero if any fails: the check to
 run after a deploy or a restart, when the suites are green but the stack is
 the question.
 
@@ -37,7 +37,7 @@ def endpoints(username: str) -> list[tuple[str, str]]:
         ("Rating goal", f"/api/training/rating-goal?username={username}"),
         ("Mistakes", f"/api/theory/mistakes?username={username}&color=both"),
         ("Openings/families", f"/api/theory/families?username={username}&color=both"),
-        ("Deviations", "/api/theory/deviations?color=white"),
+        ("Deviations", f"/api/theory/deviations?color=white&username={username}"),
         ("Stats/summary", f"/api/import/{username}/summary"),
         ("Engine activity", "/api/analysis/activity"),
         ("Health", "/api/health"),

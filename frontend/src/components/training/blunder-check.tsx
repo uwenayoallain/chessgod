@@ -68,6 +68,20 @@ function fullFen(fen: string) {
   return fen.split(' ').length >= 6 ? fen : `${fen} 0 1`
 }
 
+/**
+ * Tells the server a position is on the board, so one left unanswered waits
+ * its turn instead of coming straight back. The server used to assume all ten
+ * were seen the moment a set was requested. Best effort: a note that fails
+ * only means the position may be asked again sooner.
+ */
+async function noteShown(path: string, username: string, positionId: number) {
+  try {
+    await api.post(path, { username, position_id: positionId })
+  } catch {
+    // Nothing to tell the player.
+  }
+}
+
 /** One question either side, in the shape the set is run in. */
 type Asked = {
   position_id: number
@@ -94,6 +108,7 @@ const MODES = {
     found: 'spotted',
     get: '/api/training/threats',
     post: '/api/training/threats/answer',
+    shown: '/api/training/threats/shown',
     rewardTitle: (correct: boolean) => (correct ? 'Threat spotted' : 'Blunder Check'),
     ask: (item: ThreatQuestion): Asked => ({
       ...item,
@@ -118,6 +133,7 @@ const MODES = {
     found: 'found',
     get: '/api/training/punish',
     post: '/api/training/punish/answer',
+    shown: '/api/training/punish/shown',
     rewardTitle: (correct: boolean) => (correct ? 'Punished' : 'Punish it'),
     ask: (item: PunishQuestion): Asked => ({
       ...item,
@@ -212,6 +228,7 @@ export function BlunderCheck({ username, onBegin }: { username: string; onBegin?
       return
     }
     loadPosition(fullFen(item.fen), item.last_uci)
+    void noteShown(MODES[runMode.current].shown, username, item.position_id)
     // The player's own side at the bottom: this is their game, seen from their chair.
     alignBoardToUserColor(item.player_color)
     rootId.current = useAppStore.getState().currentNodeId

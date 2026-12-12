@@ -66,7 +66,12 @@ XP = {
     "rush": 0,
     # Blunder Check: the opponent's punishment of the player's own mistake, found.
     "threat_spotted": 5,
-    # A set shown, so a position left unanswered waits its turn again. No XP.
+    # A position the page put on the board, so one left unanswered waits its
+    # turn again. No XP. The `_set` kinds are the old record, written whenever
+    # a set was requested whether or not anybody saw it; nothing writes or
+    # reads them now, and the rows are history.
+    "threat_shown": 0,
+    "punish_shown": 0,
     "threat_set": 0,
     "punish_set": 0,
     "threat_missed": 1,

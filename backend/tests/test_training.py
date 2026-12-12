@@ -501,6 +501,61 @@ async def test_trainers_accept_close_multipv_moves(monkeypatch, pool_name, handl
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("pool_name", "read", "shown", "kind"), [
+    ("cached_threat_pool", routes.threat_set, routes.threat_shown, "threat_shown"),
+    ("cached_punish_pool", routes.punish_set, routes.punish_shown, "punish_shown"),
+])
+async def test_only_a_position_the_page_showed_waits_its_turn(monkeypatch, pool_name, read, shown, kind) -> None:
+    """Asking for a set records nothing; the page says what it put on the board.
+
+    The read used to mark its ten positions as shown, so a script or a test
+    that fetched a set used up the player's newest positions for two weeks.
+    """
+    engine, factory = await _session()
+    pool_items = [
+        {"position_id": number, "fen": f"fen-{number}", "game_url": f"game-{number}", "kind": "capture",
+         "reply_uci": "e2e4", "reply_san": "e4", "answer_uci": "e2e4", "answer_san": "e4"}
+        for number in range(1, 31)
+    ]
+
+    async def pool(*args):
+        return pool_items
+
+    monkeypatch.setattr(routes.threats, pool_name, pool)
+    async with factory() as session:
+        async def ids():
+            return [item["position_id"] for item in (await read(username="tester", session=session))["questions"]]
+
+        async def events():
+            return (await session.execute(select(TrainingEvent.kind, TrainingEvent.detail))).all()
+
+        first = await ids()
+        assert first == list(range(1, 11))
+        # Read again, by anything: the same set, and nothing written.
+        assert await ids() == first
+        assert await events() == []
+
+        # The player saw the first three and left.
+        for position_id in first[:3]:
+            assert await shown(routes.ShownIn(username="tester", position_id=position_id), session=session) == {
+                "recorded": True,
+            }
+        # The same position shown twice in a day is one record.
+        await shown(routes.ShownIn(username="tester", position_id=first[0]), session=session)
+        assert await events() == [(kind, {"position_id": position_id}) for position_id in first[:3]]
+
+        # Those three wait; the seven never seen are still first in line.
+        assert await ids() == list(range(4, 14))
+
+        # A position that is not in the player's pool is not recorded.
+        assert await shown(routes.ShownIn(username="tester", position_id=999), session=session) == {
+            "recorded": False,
+        }
+        assert len(await events()) == 3
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_exact_trainer_answer_needs_no_evaluation_query() -> None:
     assert await training.accepted_trainer_move_san(
         None, position_id=1, fen="unused", expected_uci="c7c5", expected_san="c5", played_uci="c7c5",

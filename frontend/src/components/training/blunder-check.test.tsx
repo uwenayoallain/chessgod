@@ -146,6 +146,13 @@ describe('Punish it', () => {
     expect(useAppStore.getState().currentFen.startsWith('6k1/5p1p/Bq1b2pB')).toBe(true)
     expect(useAppStore.getState().drillSolving).toBe(true)
 
+    // Only the position on the board is reported as shown, not the whole set.
+    const shown = () =>
+      post.mock.calls
+        .filter(([url]) => url === '/api/training/punish/shown')
+        .map(([, body]) => body)
+    expect(shown()).toEqual([{ username: 'tester', position_id: 1 }])
+
     play('Bxc1')
     await screen.findByText('Found: Bxc1. In the game you played Kg2 and gave it back.')
     expect(post).toHaveBeenCalledWith(
@@ -155,6 +162,10 @@ describe('Punish it', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Next position/ }))
     await screen.findByText(/Find your move\./)
+    expect(shown()).toEqual([
+      { username: 'tester', position_id: 1 },
+      { username: 'tester', position_id: 2 },
+    ])
     play('Kg2')
     await screen.findByText(/^Kg2 isn't it\. Bxc1 punishes it\./)
     // A miss shows the answer on the board, scoped to the asked position.
@@ -183,7 +194,9 @@ describe('Punish it', () => {
 
   it('does not return to the question or draw the answer after leaving', async () => {
     const response = deferred<{ data: { correct: boolean; answer_uci: string } }>()
-    post.mockReturnValueOnce(response.promise)
+    post.mockImplementation((url: string) =>
+      url.endsWith('/answer') ? response.promise : Promise.resolve({ data: { recorded: true } }),
+    )
     const { unmount } = render(<BlunderCheck username="tester" />)
     fireEvent.click(screen.getByRole('button', { name: 'Their mistakes' }))
     fireEvent.click(screen.getByRole('button', { name: 'Start Punish it' }))
